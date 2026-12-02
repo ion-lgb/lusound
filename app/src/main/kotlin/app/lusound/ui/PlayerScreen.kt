@@ -167,9 +167,10 @@ fun PlayerScreen(controller: MediaController, state: PlaybackState, metadata: Tr
                 }
             }
             Spacer(Modifier.height(16.dp))
-            val duration = state.duration.coerceAtLeast(1).toFloat()
+            val totalDuration = if (state.duration > 0L) state.duration else track?.durationMs?.takeIf { it > 0L } ?: 0L
+            val duration = totalDuration.coerceAtLeast(1).toFloat()
             val position by rememberUpdatedState(state.position)
-            key(state.mediaId, state.duration) {
+            key(state.mediaId, totalDuration) {
                 LiquidSlider(value = { position.toFloat().coerceIn(0f, duration) },
                     onValueChange = { controller.seekTo(it.toLong()) }, valueRange = 0f..duration,
                     visibilityThreshold = 1f, backdrop = backdrop,
@@ -181,11 +182,11 @@ fun PlayerScreen(controller: MediaController, state: PlaybackState, metadata: Tr
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(timeLabel(state.position), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("−${timeLabel((state.duration - state.position).coerceAtLeast(0))}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("−${timeLabel((totalDuration - state.position).coerceAtLeast(0))}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
                 IconButton(previous, Modifier.size(64.dp).testTag("previous")) { Icon(Icons.Rounded.SkipPrevious, "上一首", Modifier.size(48.dp)) }
-                IconButton({ if (state.playing) controller.pause() else { if (controller.playerError != null) controller.prepare(); controller.play() } },
+                IconButton({ togglePlayback(controller) },
                     Modifier.size(100.dp).testTag("player_toggle").semantics { contentDescription = "播放或暂停" }) { PlayerPlayPauseIcon(state.playing, 72.dp) }
                 IconButton(next, Modifier.size(64.dp).testTag("next")) { Icon(Icons.Rounded.FastForward, "下一首", Modifier.size(48.dp)) }
             }
@@ -232,3 +233,12 @@ private fun PlayerPlayPauseIcon(playing: Boolean, size: Dp) {
 }
 
 private fun timeLabel(ms: Long): String = "${ms / 60000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
+
+internal fun togglePlayback(controller: MediaController) {
+    if (controller.isPlaying) controller.pause() else playFromCurrent(controller)
+}
+
+internal fun playFromCurrent(controller: MediaController) {
+    if (controller.playbackState == Player.STATE_IDLE || controller.playerError != null) controller.prepare()
+    controller.play()
+}

@@ -40,6 +40,7 @@ object MetadataSource {
 @Dao
 interface MetadataDao {
     @Query("SELECT * FROM track_metadata") fun observeAll(): Flow<List<TrackMetadata>>
+    @Query("SELECT * FROM track_metadata") suspend fun all(): List<TrackMetadata>
     @Query("SELECT * FROM track_metadata WHERE uri = :uri") suspend fun get(uri: String): TrackMetadata?
     @Upsert suspend fun save(value: TrackMetadata)
 

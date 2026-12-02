@@ -88,7 +88,7 @@ fun QueueDialog(controller: MediaController, close: () -> Unit) {
                 Column(Modifier.animateItem().fillMaxWidth()
                     .background(if (current) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f) else Color.Transparent)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable {
-                        controller.seekToDefaultPosition(index); controller.play(); collapse()
+                        controller.seekToDefaultPosition(index); playFromCurrent(controller); collapse()
                     }.testTag("queue_$index").padding(start = 12.dp, top = 6.dp, end = 12.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Artwork(item.mediaMetadata.artworkUri?.toString(), Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))

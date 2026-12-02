@@ -53,6 +53,7 @@ Compose UI ──> ViewModel ──> CloudRepository / MetadataRepository ──
 11. **不要用被扩展等级门控的 API 常量。** MediaStore 的 `SAMPLERATE` / `BITS_PER_SAMPLE` 属于 T 扩展等级 15，lint 无法验证这类守卫、会持续报 `InlinedApi`；本项目按该文件既有的列名字面量风格书写并保留守卫（见 `MediaScanner`）。
 12. **UI 测试标签是契约。** 现有 `testTag`（`track_<uri>`、`group_<tab>_<key>`、`mini_player`、`player_screen`、`settings_*` 等）被 27 项仪器测试引用，改名等于改契约。
 13. **媒体服务导出是有意的**：`PlaybackService.onConnect` 拒绝一切非本应用且非受信任的控制器，音频会话命令只对本包开放。Lint 的 `ExportedService` 警告因此按理由抑制，不要「修」。
+14. **播放状态恢复不自动出声、不落明文/凭据**：`playback-state.json` 只保存 `track.uri` 队列、索引、进度与循环/随机模式（绝不保存凭据、在线流地址或解密音频，且保留重复队列条目）。服务重启恢复时必须保持 `playWhenReady = false` 且不主动 `prepare()`/`play()`，同时先在恢复完成前保护既有快照不被空播放器覆盖；已失效文件、撤销权限的来源或已移除服务器曲目必须在恢复时剔除并调整索引。
 
 ## 验证分层
 

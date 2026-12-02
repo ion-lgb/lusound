@@ -139,7 +139,7 @@ fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermi
             Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ConvxNavigation(settings, { focus.clearFocus(); settings = it; navScroll.expand() }, { settings = false; group = null; tab = LibraryTab.SONGS; searchRequest++; navScroll.expand() },
                     backdrop, navScroll, if (playback.mediaId != null) ({ ownsMorph ->
-                        MiniPlayer(playback, backdrop, { fullPlayer = true }, { controller?.let { if (it.isPlaying) it.pause() else it.play() } },
+                        MiniPlayer(playback, backdrop, { fullPlayer = true }, { controller?.let(::togglePlayback) },
                             { controller?.seekToNextMediaItem() }, playerMotion, ownsMorph)
                     }) else null)
             }
