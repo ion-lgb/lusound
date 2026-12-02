@@ -86,7 +86,7 @@
   仍然缺少：FLAC 位深（元数据通道已经解析 `FlacStreamMetadata`，本可零额外 I/O 取得，但那是 metadata 层、写入 `tracks` 属跨层，需要先决定接缝放哪；`readAudioDocument` 里的 `MediaMetadataRetriever` 不提供位深）；离线可用性状态。
 - **待做**：决定 FLAC 位深的取值位置（在 metadata 层解析后回写 `tracks` 需要一条明确的接缝，或改成在导入路径用 Media3 读一次文件头）；补离线可用性状态。云端音质已完成：Subsonic 的 `bitRate`（kbps）与 `samplingRate`（Hz）、Plex 的 `Media.bitrate`（kbps）、Jellyfin 的 `MediaSources[].Bitrate` 与音频流的 `SampleRate`/`BitDepth`（bps 统一换算为 kbps，换算只在 `bitrateKbps()` 一处发生）。
 - **入口**：[TrackSource.kt](../app/src/main/kotlin/app/lusound/library/TrackSource.kt)、[TrackQuality.kt](../app/src/main/kotlin/app/lusound/library/TrackQuality.kt)、[TrackQualityMigration.kt](../app/src/main/kotlin/app/lusound/library/TrackQualityMigration.kt)、[TrackSourceMigration.kt](../app/src/main/kotlin/app/lusound/library/TrackSourceMigration.kt)、[LibraryDatabase.kt](../app/src/main/kotlin/app/lusound/library/LibraryDatabase.kt)、[MediaScanner.kt](../app/src/main/kotlin/app/lusound/library/MediaScanner.kt)、[PlayerScreen.kt](../app/src/main/kotlin/app/lusound/ui/PlayerScreen.kt)、[CloudRepository.kt](../app/src/main/kotlin/app/lusound/cloud/CloudRepository.kt)。
-- **验收**：本地、NCM 和多服务器歌曲混排时来源与格式准确；音质未知显示未知，不能仅凭扩展名推断码率或位深。来源拆分、容器归一与音质展示规则已在 JVM 层验证（`TrackSourceTest`、`TrackQualityTest`、两个迁移测试）；**数据库迁移 5→6 与各来源的实际取值仍需真机确认**，用例已加入 `DatabaseMigrationTest`，见 [testing.md](testing.md)。
+- **验收**：本地、NCM 和多服务器歌曲混排时来源与格式准确；音质未知显示未知，不能仅凭扩展名推断码率或位深。来源拆分、容器归一与音质展示规则已在 JVM 层验证（`TrackSourceTest`、`TrackQualityTest`、两个迁移测试）；**数据库迁移 1/2/4/5/6→7 已在 API 37 模拟器通过 `DatabaseMigrationTest` 实测**，各来源在真实设备媒体库中的实际取值仍需真机样本确认，见 [testing.md](testing.md)。
 
 ## 二、未添加的可选补全功能
 
@@ -94,12 +94,12 @@
 
 | 编号 | 功能 / 优先级 | 当前边界、待做与验收 | 主要代码入口 |
 | --- | --- | --- | --- |
-| E01 | 本地旁置 LRC / P2 | 已实现：同目录 `.lrc` 发现覆盖 `file://`、SAF 授权目录（`DOCUMENT_TREE`）、MediaStore 与单文件导入四种来源；名称匹配（`Song.lrc` 优先于 `Song.mp3.lrc`，扩展名大小写无关）、编码解码（UTF-8/BOM、UTF-16 BOM、严格 UTF-8 校验失败回退 GB18030）与有界读取（>2 MB 报错）。优先级：内嵌 > 旁置 > 联网。**待真机验证**：SAF 同级发现、MediaStore 分支（API 29+ 与 29 以下两条路径）。注意 API 33+ 只有 `READ_MEDIA_AUDIO`，读不到非音频的 `.lrc`，SAF 目录是可靠路径。 | `metadata/SidecarLyrics.kt`、`metadata/LocalMetadata.kt` |
+| E01 | 本地旁置 LRC / P2 | 已实现：同目录 `.lrc` 发现覆盖 `file://`、SAF 授权目录（`DOCUMENT_TREE`）、MediaStore 与单文件导入四种来源；名称匹配（`Song.lrc` 优先于 `Song.mp3.lrc`，扩展名大小写无关）、编码解码（UTF-8/BOM、UTF-16 BOM、严格 UTF-8 校验失败回退 GB18030）与有界读取（>2 MB 报错）。优先级：内嵌 > 旁置 > 联网。**已验证**：SAF 同级发现已在 API 37 模拟器通过（`discoverSidecarInsideAnAuthorisedDocumentTree`）。**待真机验证**：MediaStore 分支（API 29+ 与 29 以下两条路径）。注意 API 33+ 只有 `READ_MEDIA_AUDIO`，读不到非音频的 `.lrc`，SAF 目录是可靠路径。 | `metadata/SidecarLyrics.kt`、`metadata/LocalMetadata.kt` |
 | E02 | 非 FLAC 内嵌歌词 / P2 | 已实现：容器按文件头嗅探（`fLaC` / `ID3` / MP4）而非按 `tracks.container` 判断，因此错误扩展名不会决定是否读取标签。支持 FLAC VorbisComment、ID3v2 `USLT`/`ULT`（v2.2/2.3/2.4，四种文本编码）与 `TXXX` 回退、M4A/MP4 `©lyr` 与 Apple freeform。**明确不支持**：ID3 `SYLT`（二进制时间戳，无法在此环境验证，故不伪装支持）、Ogg/Opus/WMA/AIFF 歌词容器、`.wav` 内的 ID3 chunk。 | `metadata/EmbeddedLyrics.kt` |
 | E03 | 歌词及封面手动选择 / P2 | 已有自动匹配与重新匹配，没有候选列表、手动指定 LRC / 图片或歌词时间偏移编辑。验证用户选择可持久保存并明确覆盖规则。 | `metadata/MetadataRepository.kt`、`metadata/MetadataStore.kt`、`ui/LyricsSheet.kt` |
-| E04 | 跨来源文件去重 / P2 | **已按「隐藏 + 手动清理」实施**（所有者确认后）：新增可空 `identityKey` 列（v7 只追加迁移），身份取自「文件名 + 目录 + 大小 + 整秒修改时间」——目录参与是为了不让不同目录里同名同大小同时间的**不同**文件被当成同一个；整秒是因为媒体索引只报到秒而文档报到毫秒。资料库只展示代表行（显式导入 > 媒体索引 > 服务器），被隐藏的行保留在库中，歌单引用在读取时改指向代表行，因此**不会丢歌也不会丢歌单位置**；清理只在用户于「设置」中确认后执行，且先把歌单引用改指过去再删。**待真机验证**：两种来源指向同一真实文件时是否真的归到一组（依赖两个提供程序对目录的拼写一致）。 | `library/FileIdentity.kt`、`library/TrackIdentityMigration.kt`、`library/LibraryViewModel.kt`、`ui/SettingsContent.kt` |
-| E05 | 进程结束后的播放恢复 / P2 | 服务存活时可后台播放；尚无持久化队列、歌曲位置与进度恢复。应验证进程重建后按用户操作恢复，不自动意外出声，并处理已失效文件/服务器。 | `playback/PlaybackService.kt`、`ui/PlayerScreen.kt` |
-| E06 | 本地歌单重命名与手动排序 / P2 | 已实现：本地歌单重命名（服务器歌单不提供入口）与歌单内上移/下移。重排采用事务内 `clearPlaylist` + 按新位置重插，绕开 `(playlistId, position)` 联合主键的瞬时冲突，并把整个列表重写为连续的 `0..n-1`；重复歌曲按位置索引处理，绝不去重。播放队列排序是另一套实现，未受影响。**待真机验证**：新增仪器用例 `PlaylistEditingTest` 仅编译通过，从未执行。 | `library/PlaylistOrder.kt`、`library/LibraryViewModel.kt`、`ui/ConvxLibrary.kt` |
+| E04 | 跨来源文件去重 / P2 | **已按「隐藏 + 手动清理」实施**（所有者确认后）：新增可空 `identityKey` 列（v7 只追加迁移），身份取自「文件名 + 目录 + 大小 + 整秒修改时间」——目录参与是为了不让不同目录里同名同大小同时间的**不同**文件被当成同一个；整秒是因为媒体索引只报到秒而文档报到毫秒。资料库只展示代表行（显式导入 > 媒体索引 > 服务器），被隐藏的行保留在库中，歌单引用在读取时改指向代表行，因此**不会丢歌也不会丢歌单位置**；清理只在用户于「设置」中确认后执行，且先把歌单引用改指过去再删。**已验证**：v6→v7 迁移与 `retargetEntries` + 删除隐藏行已在 API 37 模拟器通过 `DatabaseMigrationTest`。**待真机验证**：两种来源指向同一真实文件时是否真的归到一组（依赖两个提供程序对目录的拼写一致）。 | `library/FileIdentity.kt`、`library/TrackIdentityMigration.kt`、`library/LibraryViewModel.kt`、`ui/SettingsContent.kt` |
+| E05 | 进程结束后的播放恢复 / P2 | 已实现：播放队列（`track.uri` 列表，保留重复项）、当前索引、播放进度与循环/随机模式以原子 JSON（`playback-state.json`）持久化并在 `PlaybackService` 启动与 `onPlaybackResumption` 时恢复；恢复后保持 `STATE_IDLE` 与 `playWhenReady = false`（绝不自动出声或预加载网络流），用户点击播放或选歌时按需 `prepare()` + `play()`；已失效本地文件、被撤销权限的 SAF/媒体来源或已移除服务器曲目会自动剔除并顺移索引/归零进度。**已验证**：`PlaybackRestorationTest` 已在 API 37 模拟器通过。**待真机验证**：真实系统强杀后台后的冷启动恢复与系统媒体控件触发 `onPlaybackResumption` 的联调。 | `playback/PlaybackRestoration.kt`、`playback/PlaybackService.kt`、`ui/PlayerScreen.kt` |
+| E06 | 本地歌单重命名与手动排序 / P2 | 已实现：本地歌单重命名（服务器歌单不提供入口）与歌单内上移/下移。重排采用事务内 `clearPlaylist` + 按新位置重插，绕开 `(playlistId, position)` 联合主键的瞬时冲突，并把整个列表重写为连续的 `0..n-1`；重复歌曲按位置索引处理，绝不去重。播放队列排序是另一套实现，未受影响。**已验证**：`PlaylistEditingTest`（2 项）已在 API 37 模拟器通过。 | `library/PlaylistOrder.kt`、`library/LibraryViewModel.kt`、`ui/ConvxLibrary.kt` |
 | E07 | 离线音频下载 / P3 | 目前只缓存元数据、封面和歌词，没有下载任务、磁盘配额及断网音频播放管理。若加入，需单独确定允许缓存的媒体范围；不得改变加密本地文件不输出明文的约束。 | `playback/PlaybackService.kt`、`cloud/CloudRepository.kt` |
 | E08 | 服务器转码及码率选择 / P3 | Jellyfin / Plex 使用原文件流；无转码会话与用户码率选择。需实际验证格式不兼容、seek、会话停止及服务端资源回收。 | `cloud/JellyfinClient.kt`、`cloud/PlexClient.kt`、`cloud/CloudHttp.kt` |
 | E09 | 服务器歌单双向编辑 / P3 | 云歌单只读，原需求的同步已实现。若新增远端写入，需实现权限、冲突及失败反馈，保留重复条目；不能把本地删除等同于远端删除。 | `cloud/CloudRepository.kt`、各协议客户端、`library/LibraryViewModel.kt` |
@@ -306,8 +306,18 @@
 | 封面下载地址白名单提取为纯函数 `isSupportedCoverUrl(HttpUrl)`。该地址来自第三方 JSON，属不可信输入——放宽即可让应用以自己的网络身份去取任意主机 | `CoverUrlGuardTest` 7 项：只允许 HTTPS 上的 Cover Art Archive / archive.org 及其子域；`notarchive.org`、`archive.org.evil.example.com`、`coverartarchive.org.evil.example.com`、带凭据的地址、非 HTTPS 全部拒绝。同时记录了一条判断依据：**信任边界是主机而不是端口**，所以同一被信任主机的非标准端口不算绕过 |
 | NCM 载荷格式校验提取为纯函数 `payloadMatchesDeclaredFormat(format, signature)`。容器的"格式"只是声明，损坏或伪造的容器可以声称 flac 而装别的 | `NcmPayloadSignatureTest` 6 项：FLAC 认 `fLaC`、MP3 认 ID3 或 11 位帧同步（`0xff 0xfb`/`0xff 0xe0` 通过，`0xff 0x1f`/`0xfe 0xfb` 拒绝）；声明与载荷不符、不支持的格式、过短签名一律 false——顺带修掉了原先直接索引 `audio[0]/audio[1]` 的写法 |
 
+### 2026-12-02：E05 进程结束后的播放恢复
+
+| 改动 | 证据 |
+| --- | --- |
+| 新增纯 Kotlin 快照存储与恢复对账模块 `PlaybackRestoration.kt`：原子写入 `playback-state.json`（先写 `.tmp` 再原子替换），恢复时保留队列重复条目、校验来源可用性（服务器存在、SAF/MediaStore 权限或 `file://` 文件存活）、顺移索引并处理当前曲目被剔除时的进度归零，同时兼容 E04 重复记录代表行重映射与元数据封面叠加 | `playback/PlaybackRestorationTest`（11 项 JVM 单测全绿，覆盖序列化、损坏/版本不匹配回退、重复条目、剔除对账、权限边界与边界钳位） |
+| 接入 `PlaybackService` 与 UI：监听队列/索引/循环/随机/暂停及播放中每 5 秒节流落盘、`onTaskRemoved`/`onDestroy` 同步兜底；冷启动恢复只恢复状态且保持 `STATE_IDLE` 与 `playWhenReady = false`，并实现 `onPlaybackResumption`；`PlayerScreen` / `MiniPlayer` / `QueueDialog` 统一通过 `playFromCurrent` / `togglePlayback` 在用户点击时再 `prepare() + play()`，空闲期进度条使用 `Track.durationMs` 展示完整时长 | `androidTest/PlaybackRestorationTest`（已在 `emulator-5554` API 37 实测通过，1/1 OK） |
+| 在 `emulator-5554`（API 37）执行全部不依赖外部样本与外部服务器的仪器测试，并修复首测暴露出的 4 处既有测试缺陷：`DatabaseMigrationTest` 补齐第二条轨迹行以满足外键约束、`PlaylistEditingTest` 补齐 `LazyColumn` 滚动与异步重排位置等待条件、`MetadataIntegrationTest` SAF 建 `.lrc` 改用 `application/octet-stream` 以免 provider 追加 `.txt` | `PlaybackRestorationTest`（1/1）+ `DatabaseMigrationTest`（5/5）+ `PlaylistEditingTest`（2/2）+ `DocumentTreeTest`（1/1）+ `LibraryPlaybackTest`（1/1）+ `QueueEditingTest`（1/1）+ `NavigationTest`（1/1）+ `PlexProtocolTest`（1/1）+ `PlexPaginationTest`（2/2）+ `MetadataIntegrationTest`（SAF 旁置与匹配 2 项），合计 **17/17 全部通过** |
+
+**本轮未验证**：需外部音频样本的仪器用例（`NcmContainerTest`、`NcmPlaybackTest`、`PlayerMotionTest`、`ConvxLibraryMotionTest`、`VisualFlowTest` 与 `MetadataIntegrationTest` 需 FLAC/MP3/M4A 样本的 3 项）、需隔离服务的用例（`SubsonicIntegrationTest`、`JellyfinIntegrationTest`）、真实后台被杀冷启动及系统媒体控件触发 `onPlaybackResumption`。
+
 ### 收尾状态
 
-本清单中**可在无设备、无服务器、无样本条件下推进**的部分已经做完，全部以本地可复现的证据确认（当前：**254 项 JVM 单测**、`assembleDebug`、`assembleDebugAndroidTest`、lint **0 错误 / 11 警告**）。
-
-仍然需要外部条件的（不是代码问题，是资源问题）：**全部 27 项仪器测试从未执行**（需要真机 + 两个隔离服务 + 外部样本，脚本 `scripts/run-instrumented-tests.ps1` 已就绪）；**V07 签名私钥**仍需所有者通过安全渠道移交，否则做不出可覆盖安装的包；F01/F02（QMC / KGM）需要有权使用的真实样本与合法输入方式确认；F03/F04/F05/F06 需要平台决策、真实 Koel/Plex 服务器或账号。
+- **离线与代码基线**：**265 项 JVM 单测**全绿、`assembleDebug` / `assembleDebugAndroidTest` 通过、`lintDebug` **0 错误**（仅保留基线登记的构建脚本与 vendored 上游警告）。
+- **模拟器实测基线（`emulator-5554`，API 37）**：全部 17 项不依赖外部样本/外部服务的仪器测试已实测通过。
+- **仍需外部条件的事项**：需真实样本/隔离服务的 11 项仪器测试（脚本 `scripts/run-instrumented-tests.ps1` 已就绪）；**V07 签名私钥**仍需所有者通过安全渠道移交；F01/F02（QMC / KGM）需要有权使用的真实样本与合法输入方式确认；F03/F04/F05/F06 需要平台决策、真实 Koel/Plex 服务器或账号。

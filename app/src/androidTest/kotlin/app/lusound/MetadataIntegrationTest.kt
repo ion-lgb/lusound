@@ -178,7 +178,8 @@ class MetadataIntegrationTest {
         try {
             val audio = checkNotNull(DocumentsContract.createDocument(resolver, root, "audio/wav", "song.wav"))
             checkNotNull(resolver.openOutputStream(audio)).use { it.write(testWav()) }
-            val sidecar = checkNotNull(DocumentsContract.createDocument(resolver, root, "text/plain", "song.lrc"))
+            val sidecar = checkNotNull(DocumentsContract.createDocument(resolver, root, "application/octet-stream", "song.lrc"))
+            assertTrue("ExternalStorageProvider must keep the .lrc suffix", DocumentsContract.getDocumentId(sidecar).endsWith("/song.lrc"))
             checkNotNull(resolver.openOutputStream(sidecar)).use { it.write(lyrics.toByteArray()) }
             context.grantUriPermission(context.packageName, tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
             resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)

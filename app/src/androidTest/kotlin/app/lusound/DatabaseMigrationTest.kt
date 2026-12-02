@@ -176,8 +176,10 @@ class DatabaseMigrationTest {
             val key = requireNotNull(app.lusound.library.fileIdentityKey("track.flac", "Music", 1024, 1_725_000_123_456L))
             upgraded.library().upsertTracks(listOf(track.copy(identityKey = key)))
             assertEquals(key, upgraded.library().getTracks().single().identityKey)
+            upgraded.library().upsertTracks(listOf(track.copy(uri = "content://media/2", identityKey = key)))
             upgraded.library().insertEntry(app.lusound.library.PlaylistEntry(1, "content://media/2", 1))
             upgraded.library().retargetEntries("content://media/2", "content://media/1")
+            upgraded.library().deleteTracks(listOf("content://media/2"))
             assertEquals(listOf("content://media/1", "content://media/1"), upgraded.library().playlistTrackUris(1))
         } finally { upgraded.close(); context.deleteDatabase(name) }
     }

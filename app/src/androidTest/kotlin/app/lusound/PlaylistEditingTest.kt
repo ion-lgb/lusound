@@ -73,18 +73,23 @@ class PlaylistEditingTest {
         compose.onNodeWithTag("lusound_root").assertIsDisplayed()
 
         // The detail page drives the reorder: four rows, and neither end may move off the list.
+        compose.onNodeWithTag("library_list").performScrollToNode(hasTestTag("playlist_up_0"))
         compose.onNodeWithTag("playlist_up_0").assertIsNotEnabled()
+        compose.onNodeWithTag("library_list").performScrollToNode(hasTestTag("playlist_down_3"))
         compose.onNodeWithTag("playlist_down_3").assertIsNotEnabled()
+        compose.onNodeWithTag("library_list").performScrollToNode(hasTestTag("playlist_up_1"))
         compose.onNodeWithTag("playlist_up_1").assertIsEnabled().performClick()
         compose.waitUntil(TIMEOUT) { stored() == listOf(MOVED, LEADING, MOVED, POSITIONED) }
         assertContiguous()
 
+        compose.onNodeWithTag("library_list").performScrollToNode(hasTestTag("playlist_down_0"))
         compose.onNodeWithTag("playlist_down_0").assertIsEnabled().performClick()
         compose.waitUntil(TIMEOUT) { stored() == listOf(LEADING, MOVED, MOVED, POSITIONED) }
         assertEquals(listOf(LEADING, MOVED, MOVED, POSITIONED), stored())
         assertContiguous()
 
         // A blank name is rejected and the sheet stays open; the stored name is untouched.
+        compose.onNodeWithTag("library_list").performScrollToIndex(0)
         compose.onNodeWithTag("rename_playlist_$playlist").performClick()
         compose.onNodeWithTag("rename_playlist_name").performTextClearance()
         compose.onNodeWithTag("rename_playlist_name").performTextInput("   ")
@@ -102,7 +107,8 @@ class PlaylistEditingTest {
         }
         // Index 2 is the duplicate of index 1; moving it above its twin must keep both rows.
         library.moveInPlaylist(playlist, 2, 1)
-        compose.waitUntil(TIMEOUT) { stored() == listOf(LEADING, MOVED, MOVED, POSITIONED) }
+        compose.waitUntil(TIMEOUT) { entries().map { it.position } == listOf(0, 1, 2, 3) }
+        assertEquals(listOf(LEADING, MOVED, MOVED, POSITIONED), stored())
         assertContiguous()
         assertEquals(entries().map { it.trackUri }.sorted(), listOf(LEADING, MOVED, MOVED, POSITIONED).sorted())
 
