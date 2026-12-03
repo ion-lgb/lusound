@@ -50,6 +50,31 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     fun loadMetadata(track: Track) { viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.local(track) } } }
     fun retryMetadata(uri: String) { viewModelScope.launch { database.metadata().invalidate(uri); scheduleMetadata(getApplication()) } }
+    suspend fun searchLyricsCandidates(query: String, track: Track?): List<LyricsCandidate> =
+        (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.searchLyricsCandidates(query, track)
+    suspend fun searchCoverCandidates(query: String, track: Track?): List<CoverCandidate> =
+        (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.searchCoverCandidates(query, track)
+    fun setLyricsOffset(track: Track, offsetMs: Long) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.setLyricsOffset(track, offsetMs) } }
+    }
+    fun selectLyricsCandidate(track: Track, candidate: LyricsCandidate) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.selectManualLyrics(track, candidate.text, candidate.sourceUrl) } }
+    }
+    fun selectCoverCandidate(track: Track, candidate: CoverCandidate) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.selectCoverCandidate(track, candidate) } }
+    }
+    fun importManualLyrics(track: Track, uri: Uri) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.importManualLyrics(track, uri) } }
+    }
+    fun importManualCover(track: Track, uri: Uri) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.importManualCover(track, uri) } }
+    }
+    fun clearManualLyrics(track: Track) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.clearManualLyrics(track) } }
+    }
+    fun clearManualCover(track: Track) {
+        viewModelScope.launch { runLibraryOperation { (getApplication<Application>() as app.lusound.LuSoundApplication).metadata.clearManualCover(track) } }
+    }
     val playlists = database.library().observePlaylists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     /**
      * Playlist entries with any hidden row rewritten to the row that stands in for it, so a song stays

@@ -24,27 +24,53 @@ fun freshCachedMetadata(cached: TrackMetadata?, revision: String): TrackMetadata
     cached?.takeIf { it.lyrics != null && revision != "unversioned" && it.sourceRevision == revision }
 
 /**
- * What to store for a track, given what its file provides and what the network previously provided.
+ * What to store for a track, given what its file provides and what the user or network previously provided.
  *
- * The documented priority is the audio file's own tags, then a sidecar `.lrc`, then the cached remote
- * result — both local kinds arrive already decided in [local]. Only a *remote* cached source is ever
- * used as the fallback, so a local source that disappeared cannot be kept alive by the cache in the
- * other direction: it comes back only when the file does.
+ * Precedence is: explicit manual choice ([MetadataSource.LYRICS_MANUAL] / [MetadataSource.COVER_MANUAL]),
+ * then the audio file's own tags, then a sidecar `.lrc`, then the cached remote result. Only a
+ * *remote* or *manual* cached source is kept when the file itself has nothing, so a local source that
+ * disappeared cannot be kept alive by the cache.
  *
- * `checkedAt` and `error` carry over from the cache so re-reading a file does not make its lookup look
- * like it never happened, and a remembered failure survives until something succeeds.
+ * `lyricsOffsetMs` stays attached as long as the merged lyrics match the cached lyrics text; when
+ * different lyrics take over, the old offset is reset to `0`.
  */
 fun mergeMetadata(uri: String, fingerprint: String, revision: String, local: LocalMetadata, cached: TrackMetadata?): TrackMetadata {
+    val manualLyrics = cached?.takeIf { it.lyricsSource == MetadataSource.LYRICS_MANUAL && it.lyrics != null }
+    val manualCover = cached?.takeIf { it.coverSource == MetadataSource.COVER_MANUAL && it.coverUri != null }
     val remoteLyrics = cached?.takeIf { it.lyricsSource == MetadataSource.LYRICS_REMOTE }
     val remoteCover = cached?.takeIf { it.coverSource == MetadataSource.COVER_REMOTE }
+
+    val mergedLyrics = manualLyrics?.lyrics ?: local.lyrics ?: remoteLyrics?.lyrics
+    val mergedLyricsSource = when {
+        manualLyrics != null -> manualLyrics.lyricsSource
+        local.lyrics != null -> local.lyricsSource
+        else -> remoteLyrics?.lyricsSource
+    }
+    val mergedLyricsUrl = when {
+        manualLyrics != null -> manualLyrics.lyricsUrl
+        local.lyrics != null -> local.lyricsUrl
+        else -> remoteLyrics?.lyricsUrl
+    }
+
+    val mergedCoverUri = manualCover?.coverUri ?: local.cover ?: remoteCover?.coverUri
+    val mergedCoverSource = when {
+        manualCover != null -> manualCover.coverSource
+        local.cover != null -> MetadataSource.EMBEDDED
+        else -> remoteCover?.coverSource
+    }
+    val mergedCoverUrl = when {
+        manualCover != null -> manualCover.coverUrl
+        local.cover != null -> null
+        else -> remoteCover?.coverUrl
+    }
+
+    val mergedOffset = if (mergedLyrics != null && mergedLyrics == cached?.lyrics) cached.lyricsOffsetMs else 0L
+
     return TrackMetadata(
         uri, fingerprint, revision,
-        local.lyrics ?: remoteLyrics?.lyrics,
-        local.lyricsSource ?: remoteLyrics?.lyricsSource,
-        if (local.lyrics != null) local.lyricsUrl else remoteLyrics?.lyricsUrl,
-        local.cover ?: remoteCover?.coverUri,
-        if (local.cover != null) MetadataSource.EMBEDDED else remoteCover?.coverSource,
-        if (local.cover != null) null else remoteCover?.coverUrl,
+        mergedLyrics, mergedLyricsSource, mergedLyricsUrl,
+        mergedCoverUri, mergedCoverSource, mergedCoverUrl,
         cached?.checkedAt ?: 0, cached?.error,
+        mergedOffset,
     )
 }

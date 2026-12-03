@@ -103,11 +103,21 @@ fun MiniPlayer(state: PlaybackState, backdrop: Backdrop, expand: () -> Unit, tog
 }
 
 @Composable
-fun PlayerOverlay(controller: MediaController, state: PlaybackState, metadata: TrackMetadata?, track: Track?, retryMetadata: () -> Unit, equalizer: () -> Unit, motion: PlayerMotion) {
+fun PlayerOverlay(
+    controller: MediaController,
+    state: PlaybackState,
+    metadata: TrackMetadata?,
+    track: Track?,
+    retryMetadata: () -> Unit,
+    equalizer: () -> Unit,
+    motion: PlayerMotion,
+    onAdjustOffset: ((Long) -> Unit)? = null,
+    onOpenEditor: (() -> Unit)? = null,
+) {
     SideEffect { motion.previousTrack.value = { controller.seekToPreviousMediaItem() } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { motion.fullRect.value = it.boundsInRoot() }) {
         if (motion.progress > 0f || motion.dragging.value) {
-            PlayerScreen(controller, state, metadata, track, retryMetadata, { collapsePlayer(motion) }, equalizer, motion)
+            PlayerScreen(controller, state, metadata, track, retryMetadata, { collapsePlayer(motion) }, equalizer, motion, onAdjustOffset, onOpenEditor)
         }
         PlayerMorphOverlay(motion, state.artwork, MaterialTheme.colorScheme.surfaceContainer)
     }
@@ -115,7 +125,18 @@ fun PlayerOverlay(controller: MediaController, state: PlaybackState, metadata: T
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(controller: MediaController, state: PlaybackState, metadata: TrackMetadata?, track: Track?, retryMetadata: () -> Unit, close: () -> Unit, equalizer: () -> Unit, motion: PlayerMotion) {
+fun PlayerScreen(
+    controller: MediaController,
+    state: PlaybackState,
+    metadata: TrackMetadata?,
+    track: Track?,
+    retryMetadata: () -> Unit,
+    close: () -> Unit,
+    equalizer: () -> Unit,
+    motion: PlayerMotion,
+    onAdjustOffset: ((Long) -> Unit)? = null,
+    onOpenEditor: (() -> Unit)? = null,
+) {
     val backdrop = rememberLayerBackdrop()
     var queueOpen by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
@@ -137,7 +158,7 @@ fun PlayerScreen(controller: MediaController, state: PlaybackState, metadata: Tr
             AnimatedContent(lyricsOpen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "playerInlineLyrics",
                 modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 28.dp).height(coverSize)) { showLyrics ->
                 if (showLyrics) {
-                    InlineLyrics(metadata, state.position, controller::seekTo, retryMetadata, Modifier.fillMaxSize())
+                    InlineLyrics(metadata, state.position, controller::seekTo, retryMetadata, Modifier.fillMaxSize(), onOpenEditor)
                 } else {
                     PlayerArtworkCarousel(controller, presentation, coverSize, motion, Modifier.fillMaxSize(), !lyricsOpen)
                 }
@@ -208,7 +229,7 @@ fun PlayerScreen(controller: MediaController, state: PlaybackState, metadata: Tr
             Spacer(Modifier.height(20.dp))
         }
     }
-    if (fullscreenLyrics) LyricsSheet(metadata, state.position, controller::seekTo, retryMetadata) { fullscreenLyrics = false }
+    if (fullscreenLyrics) LyricsSheet(metadata, state.position, controller::seekTo, retryMetadata, onAdjustOffset, onOpenEditor) { fullscreenLyrics = false }
     if (queueOpen) QueueDialog(controller) { queueOpen = false }
 }
 

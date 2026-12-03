@@ -14,6 +14,7 @@ data class TrackMetadata(
     val lyrics: String?, val lyricsSource: String?, val lyricsUrl: String?,
     val coverUri: String?, val coverSource: String?, val coverUrl: String?,
     val checkedAt: Long, val error: String?,
+    @ColumnInfo(defaultValue = "0") val lyricsOffsetMs: Long = 0L,
 )
 
 /**
@@ -35,6 +36,12 @@ object MetadataSource {
 
     /** Fetched from the Cover Art Archive; there is no local original to fall back to. */
     const val COVER_REMOTE = "Cover Art Archive"
+
+    /** Explicitly chosen or imported by the user; overrides embedded/sidecar until cleared. */
+    const val LYRICS_MANUAL = "手动指定"
+
+    /** Explicitly chosen or imported by the user; overrides embedded cover until cleared. */
+    const val COVER_MANUAL = "手动指定"
 }
 
 @Dao
@@ -47,19 +54,19 @@ interface MetadataDao {
     /**
      * Forces the next load to look again.
      *
-     * A remote source has no local original, so it is dropped and must be looked up again. An
+     * A remote or manually selected source is dropped so automatic matching can run again. An
      * embedded tag keeps its value: it is re-derived from the audio file whenever that file's
      * revision changes. A sidecar is dropped as well, even though it is local, because nothing in
      * the audio file's revision reflects a `.lrc` being edited or deleted, so re-reading it is the
      * only way a refresh can see the change.
      */
-    @Query("""UPDATE track_metadata SET checkedAt = 0, error = NULL,
-        lyrics = CASE WHEN lyricsSource IN ('${MetadataSource.LYRICS_REMOTE}', '${MetadataSource.SIDECAR}') THEN NULL ELSE lyrics END,
-        lyricsUrl = CASE WHEN lyricsSource IN ('${MetadataSource.LYRICS_REMOTE}', '${MetadataSource.SIDECAR}') THEN NULL ELSE lyricsUrl END,
-        lyricsSource = CASE WHEN lyricsSource IN ('${MetadataSource.LYRICS_REMOTE}', '${MetadataSource.SIDECAR}') THEN NULL ELSE lyricsSource END,
-        coverUri = CASE WHEN coverSource = '${MetadataSource.COVER_REMOTE}' THEN NULL ELSE coverUri END,
-        coverUrl = CASE WHEN coverSource = '${MetadataSource.COVER_REMOTE}' THEN NULL ELSE coverUrl END,
-        coverSource = CASE WHEN coverSource = '${MetadataSource.COVER_REMOTE}' THEN NULL ELSE coverSource END
+    @Query("""UPDATE track_metadata SET checkedAt = 0, error = NULL, lyricsOffsetMs = 0,
+        lyrics = CASE WHEN lyricsSource IN ('${MetadataSource.LYRICS_REMOTE}', '${MetadataSource.SIDECAR}', '${MetadataSource.LYRICS_MANUAL}') THEN NULL ELSE lyrics END,
+        lyricsUrl = CASE WHEN lyricsSource IN ('${MetadataSource.LYRICS_REMOTE}', '${MetadataSource.SIDECAR}', '${MetadataSource.LYRICS_MANUAL}') THEN NULL ELSE lyricsUrl END,
+        lyricsSource = CASE WHEN lyricsSource IN ('${MetadataSource.LYRICS_REMOTE}', '${MetadataSource.SIDECAR}', '${MetadataSource.LYRICS_MANUAL}') THEN NULL ELSE lyricsSource END,
+        coverUri = CASE WHEN coverSource IN ('${MetadataSource.COVER_REMOTE}', '${MetadataSource.COVER_MANUAL}') THEN NULL ELSE coverUri END,
+        coverUrl = CASE WHEN coverSource IN ('${MetadataSource.COVER_REMOTE}', '${MetadataSource.COVER_MANUAL}') THEN NULL ELSE coverUrl END,
+        coverSource = CASE WHEN coverSource IN ('${MetadataSource.COVER_REMOTE}', '${MetadataSource.COVER_MANUAL}') THEN NULL ELSE coverSource END
         WHERE uri = :uri""") suspend fun invalidate(uri: String)
 }
 

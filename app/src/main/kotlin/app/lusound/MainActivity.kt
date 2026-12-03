@@ -43,6 +43,18 @@ class MainActivity : ComponentActivity() {
             }
             val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { library.importDocuments(it) }
             val importFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(library::importFolder) }
+            var pendingLyricsTrack by remember { mutableStateOf<app.lusound.library.Track?>(null) }
+            var pendingCoverTrack by remember { mutableStateOf<app.lusound.library.Track?>(null) }
+            val pickLyrics = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                val target = pendingLyricsTrack
+                pendingLyricsTrack = null
+                if (uri != null && target != null) library.importManualLyrics(target, uri)
+            }
+            val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                val target = pendingCoverTrack
+                pendingCoverTrack = null
+                if (uri != null && target != null) library.importManualCover(target, uri)
+            }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             DisposableEffect(lifecycle) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -72,7 +84,9 @@ class MainActivity : ComponentActivity() {
                 {
                     if (Build.VERSION.SDK_INT >= 33) requestNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
-                { controller?.let { openEqualizer(it, library) } })
+                { controller?.let { openEqualizer(it, library) } },
+                { track -> pendingLyricsTrack = track; pickLyrics.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
+                { track -> pendingCoverTrack = track; pickCover.launch(arrayOf("image/*")) })
         }
     }
 

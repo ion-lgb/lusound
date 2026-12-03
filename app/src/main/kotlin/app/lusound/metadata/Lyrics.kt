@@ -2,8 +2,22 @@
 package app.lusound.metadata
 
 import android.text.Html
+import java.util.Locale
 
 data class LyricLine(val timeMs: Long, val text: String)
+
+const val MAX_LYRICS_OFFSET_MS: Long = 30_000L
+
+fun clampLyricsOffset(offsetMs: Long): Long = offsetMs.coerceIn(-MAX_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
+
+fun applyLyricOffset(lines: List<LyricLine>, offsetMs: Long): List<LyricLine> =
+    if (offsetMs == 0L) lines else lines.map { it.copy(timeMs = (it.timeMs + offsetMs).coerceAtLeast(0L)) }
+
+fun formatLyricsOffset(offsetMs: Long): String = when {
+    offsetMs == 0L -> "0.0s"
+    offsetMs > 0L -> String.format(Locale.ROOT, "+%.1fs", offsetMs / 1000.0)
+    else -> String.format(Locale.ROOT, "%.1fs", offsetMs / 1000.0)
+}
 
 /**
  * Android's HTML entity decoding for one lyric line.

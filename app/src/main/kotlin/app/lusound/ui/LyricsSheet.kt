@@ -67,27 +67,56 @@ private fun Modifier.lyricFadingEdges(): Modifier = graphicsLayer { compositingS
     }
 
 @Composable
-fun InlineLyrics(metadata: TrackMetadata?, position: Long, seek: (Long) -> Unit, retry: () -> Unit, modifier: Modifier) {
+fun InlineLyrics(
+    metadata: TrackMetadata?,
+    position: Long,
+    seek: (Long) -> Unit,
+    retry: () -> Unit,
+    modifier: Modifier,
+    openEditor: (() -> Unit)? = null,
+) {
     Column(modifier) {
-        LyricsContent(metadata, position, seek, Modifier.weight(1f).fillMaxWidth())
-        TextButton(retry, Modifier.testTag("retry_metadata"), enabled = metadataEnabled(LocalContext.current)) { Text("重新匹配") }
+        LyricsContent(metadata, position, seek, null, null, Modifier.weight(1f).fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(retry, Modifier.testTag("retry_metadata"), enabled = metadataEnabled(LocalContext.current)) { Text("重新匹配") }
+            if (openEditor != null) {
+                TextButton(openEditor, Modifier.testTag("open_inline_metadata_editor")) { Text("手动选择") }
+            }
+        }
     }
 }
 
 @Composable
-fun LyricsSheet(metadata: TrackMetadata?, position: Long, seek: (Long) -> Unit, retry: () -> Unit, close: () -> Unit) {
+fun LyricsSheet(
+    metadata: TrackMetadata?,
+    position: Long,
+    seek: (Long) -> Unit,
+    retry: () -> Unit,
+    onAdjustOffset: ((Long) -> Unit)? = null,
+    onOpenEditor: (() -> Unit)? = null,
+    close: () -> Unit,
+) {
     val enabled = metadataEnabled(LocalContext.current)
     MusicSheet(canDismiss = { true }, onDismissRequest = close, title = { Text("歌词") }, text = {
-        LyricsContent(metadata, position, seek, Modifier.fillMaxWidth().height(460.dp))
+        LyricsContent(metadata, position, seek, onAdjustOffset, onOpenEditor, Modifier.fillMaxWidth().height(460.dp))
     }, confirmButton = {
         val complete = LocalMusicSheetComplete.current
         TextButton({ complete(close) }, Modifier.testTag("close_lyrics")) { Text("关闭") }
     }, dismissButton = { TextButton(retry, Modifier.testTag("retry_metadata"), enabled = enabled) { Text(if (enabled) "重新匹配" else "自动搜索已关闭") } })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LyricsContent(metadata: TrackMetadata?, position: Long, seek: (Long) -> Unit, modifier: Modifier) {
-    val lines = remember(metadata?.lyrics) { parseLyrics(metadata?.lyrics.orEmpty()) }
+private fun LyricsContent(
+    metadata: TrackMetadata?,
+    position: Long,
+    seek: (Long) -> Unit,
+    onAdjustOffset: ((Long) -> Unit)?,
+    onOpenEditor: (() -> Unit)?,
+    modifier: Modifier,
+) {
+    val offsetMs = metadata?.lyricsOffsetMs ?: 0L
+    val lines = remember(metadata?.lyrics, offsetMs) { applyLyricOffset(parseLyrics(metadata?.lyrics.orEmpty()), offsetMs) }
     val active = currentLyricIndex(lines, position)
     val list = rememberLazyListState()
     val links = LocalUriHandler.current
@@ -146,7 +175,27 @@ private fun LyricsContent(metadata: TrackMetadata?, position: Long, seek: (Long)
                 }
             } else Text(if (metadata != null && metadata.checkedAt > 0) "暂未找到可信的歌词匹配" else "正在准备歌词；无网络时会等待连接", Modifier.testTag("lyrics_empty"))
             metadata?.error?.let { Text(it, Modifier.testTag("metadata_error"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-            Row {
+            if (lines.isNotEmpty() && onAdjustOffset != null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    TextButton({ onAdjustOffset(clampLyricsOffset(offsetMs - 500L)) }, Modifier.testTag("lyrics_offset_minus")) { Text("-0.5s") }
+                    Text(
+                        "偏移 ${formatLyricsOffset(offsetMs)}",
+                        Modifier.align(Alignment.CenterVertically).padding(horizontal = 4.dp).testTag("lyrics_offset_label"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton({ onAdjustOffset(clampLyricsOffset(offsetMs + 500L)) }, Modifier.testTag("lyrics_offset_plus")) { Text("+0.5s") }
+                    TextButton({ onAdjustOffset(0L) }, Modifier.testTag("lyrics_offset_reset"), enabled = offsetMs != 0L) { Text("归零") }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onOpenEditor != null) {
+                    TextButton(onOpenEditor, Modifier.testTag("open_metadata_editor")) { Text("手动选择") }
+                }
                 metadata?.lyricsUrl?.let { url -> TextButton({ links.openUri(url) }) { Text("歌词来源") } }
                 metadata?.coverUrl?.let { url -> TextButton({ links.openUri(url) }) { Text("封面来源") } }
             }

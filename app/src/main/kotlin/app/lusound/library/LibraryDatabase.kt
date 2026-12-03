@@ -85,7 +85,7 @@ interface LibraryDao {
     @Query("UPDATE playlist_entries SET trackUri = :keeper WHERE trackUri = :hidden") suspend fun retargetEntries(hidden: String, keeper: String)
 }
 
-@Database(entities = [Track::class, Playlist::class, PlaylistEntry::class, app.lusound.cloud.Server::class, app.lusound.metadata.TrackMetadata::class], version = 7, exportSchema = true)
+@Database(entities = [Track::class, Playlist::class, PlaylistEntry::class, app.lusound.cloud.Server::class, app.lusound.metadata.TrackMetadata::class], version = 8, exportSchema = true)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun metadata(): app.lusound.metadata.MetadataDao
     abstract fun library(): LibraryDao

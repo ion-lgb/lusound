@@ -233,7 +233,7 @@ private fun queryChildren(context: Context, children: Uri): List<Pair<String, St
     }
 } catch (_: RuntimeException) { null }
 
-private fun readSidecarText(context: Context, uri: Uri): String = try {
+internal fun readSidecarText(context: Context, uri: Uri): String = try {
     val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("旁置歌词文件无法打开：$uri")
     stream.use { decodeLyricsBytes(it.readBounded(uri)) }
 } catch (error: IOException) {

@@ -27,7 +27,8 @@ class MetadataMergeTest {
         checkedAt: Long = 1_700_000_000_000L,
         error: String? = null,
         rowFingerprint: String = fingerprint,
-    ) = TrackMetadata(uri, rowFingerprint, sourceRevision, lyrics, lyricsSource, lyricsUrl, coverUri, coverSource, coverUrl, checkedAt, error)
+        lyricsOffsetMs: Long = 0L,
+    ) = TrackMetadata(uri, rowFingerprint, sourceRevision, lyrics, lyricsSource, lyricsUrl, coverUri, coverSource, coverUrl, checkedAt, error, lyricsOffsetMs)
 
     // ---- when the file can be skipped ---------------------------------------
 
@@ -141,5 +142,59 @@ class MetadataMergeTest {
 
         assertEquals("new-fingerprint", merged.fingerprint)
         assertEquals("new-revision", merged.sourceRevision)
+    }
+
+    @Test
+    fun manualLyricsAndCoverOverrideLocalEmbeddedAndSidecarSources() {
+        val manual = cached(
+            lyrics = "[00:01.00]手动歌词",
+            lyricsSource = MetadataSource.LYRICS_MANUAL,
+            lyricsUrl = "https://lrclib.net/api/get/99",
+            coverUri = "file:///covers/manual.img",
+            coverSource = MetadataSource.COVER_MANUAL,
+            coverUrl = "https://musicbrainz.org/release/abc/cover-art",
+            lyricsOffsetMs = 1_500L,
+        )
+        val merged = mergeMetadata(
+            uri,
+            fingerprint,
+            revision,
+            LocalMetadata("[00:01.00]内嵌词", MetadataSource.EMBEDDED, null, "file:///covers/embedded.img"),
+            manual,
+        )
+
+        assertEquals("[00:01.00]手动歌词", merged.lyrics)
+        assertEquals(MetadataSource.LYRICS_MANUAL, merged.lyricsSource)
+        assertEquals("https://lrclib.net/api/get/99", merged.lyricsUrl)
+        assertEquals("file:///covers/manual.img", merged.coverUri)
+        assertEquals(MetadataSource.COVER_MANUAL, merged.coverSource)
+        assertEquals("https://musicbrainz.org/release/abc/cover-art", merged.coverUrl)
+        assertEquals(1_500L, merged.lyricsOffsetMs)
+    }
+
+    @Test
+    fun offsetResetsWhenMergedLyricsDifferFromCachedLyrics() {
+        val remoteWithOffset = cached(
+            lyrics = "[00:01.00]远端词",
+            lyricsSource = MetadataSource.LYRICS_REMOTE,
+            lyricsOffsetMs = 2_000L,
+        )
+        val overriddenByFile = mergeMetadata(
+            uri,
+            fingerprint,
+            revision,
+            LocalMetadata("[00:01.00]新内嵌词", MetadataSource.EMBEDDED, null, null),
+            remoteWithOffset,
+        )
+        assertEquals(0L, overriddenByFile.lyricsOffsetMs)
+
+        val keptSameEmbedded = mergeMetadata(
+            uri,
+            fingerprint,
+            revision,
+            LocalMetadata("[00:01.00]内嵌词", MetadataSource.EMBEDDED, null, null),
+            cached(lyrics = "[00:01.00]内嵌词", lyricsSource = MetadataSource.EMBEDDED, lyricsUrl = null, lyricsOffsetMs = -500L),
+        )
+        assertEquals(-500L, keptSameEmbedded.lyricsOffsetMs)
     }
 }

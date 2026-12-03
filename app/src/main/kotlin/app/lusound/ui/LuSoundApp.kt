@@ -56,7 +56,8 @@ enum class LibraryTab(val label: String) { SONGS("歌曲"), ALBUMS("专辑"), AR
 
 @Composable
 fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermission: Boolean,
-    requestPermission: () -> Unit, importFiles: () -> Unit, importFolder: () -> Unit, requestNotifications: () -> Unit, openEqualizer: () -> Unit) {
+    requestPermission: () -> Unit, importFiles: () -> Unit, importFolder: () -> Unit, requestNotifications: () -> Unit, openEqualizer: () -> Unit,
+    importManualLyrics: (Track) -> Unit = {}, importManualCover: (Track) -> Unit = {}) {
     val servers: app.lusound.cloud.ServersViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     LuSoundTheme {
         val colors = MaterialTheme.colorScheme
@@ -77,6 +78,7 @@ fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermi
         var createPlaylist by remember { mutableStateOf(false) }
         var renamePlaylist by remember { mutableStateOf<Playlist?>(null) }
         var addTrack by remember { mutableStateOf<Track?>(null) }
+        var editMetadataTrack by remember { mutableStateOf<Track?>(null) }
         var playlistName by remember { mutableStateOf("") }
         var renamedPlaylist by remember { mutableStateOf("") }
         val playback = rememberPlayback(controller)
@@ -144,8 +146,35 @@ fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermi
                     }) else null)
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding())
-            if (controller != null) PlayerOverlay(controller, playback, currentMetadata, currentTrack,
-                { playback.mediaId?.let(library::retryMetadata) }, openEqualizer, playerMotion)
+            if (controller != null) PlayerOverlay(
+                controller = controller,
+                state = playback,
+                metadata = currentMetadata,
+                track = currentTrack,
+                retryMetadata = { playback.mediaId?.let(library::retryMetadata) },
+                equalizer = openEqualizer,
+                motion = playerMotion,
+                onAdjustOffset = currentTrack?.let { target -> { offsetMs -> library.setLyricsOffset(target, offsetMs) } },
+                onOpenEditor = currentTrack?.let { target -> { editMetadataTrack = target } },
+            )
+        }
+        editMetadataTrack?.let { target ->
+            val targetMetadata = metadata.firstOrNull {
+                it.uri == target.uri && it.fingerprint == app.lusound.metadata.metadataFingerprint(target)
+            }
+            MetadataEditorSheet(
+                track = target,
+                metadata = targetMetadata,
+                searchLyrics = library::searchLyricsCandidates,
+                searchCovers = library::searchCoverCandidates,
+                onSelectLyrics = { candidate -> library.selectLyricsCandidate(target, candidate) },
+                onSelectCover = { candidate -> library.selectCoverCandidate(target, candidate) },
+                onImportLyrics = { importManualLyrics(target) },
+                onImportCover = { importManualCover(target) },
+                onResetManualLyrics = { library.clearManualLyrics(target) },
+                onResetManualCover = { library.clearManualCover(target) },
+                close = { editMetadataTrack = null },
+            )
         }
         if (createPlaylist) MusicSheet(canDismiss = { true }, onDismissRequest = { createPlaylist = false }, title = { Text("新建歌单") },
             text = { OutlinedTextField(playlistName, { playlistName = it }, Modifier.testTag("playlist_name"), label = { Text("名称") }, shape = MaterialTheme.shapes.medium, colors = musicFieldColors(), singleLine = true) },

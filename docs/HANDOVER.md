@@ -96,7 +96,7 @@
 | --- | --- | --- | --- |
 | E01 | 本地旁置 LRC / P2 | 已实现：同目录 `.lrc` 发现覆盖 `file://`、SAF 授权目录（`DOCUMENT_TREE`）、MediaStore 与单文件导入四种来源；名称匹配（`Song.lrc` 优先于 `Song.mp3.lrc`，扩展名大小写无关）、编码解码（UTF-8/BOM、UTF-16 BOM、严格 UTF-8 校验失败回退 GB18030）与有界读取（>2 MB 报错）。优先级：内嵌 > 旁置 > 联网。**已验证**：SAF 同级发现已在 API 37 模拟器通过（`discoverSidecarInsideAnAuthorisedDocumentTree`）。**待真机验证**：MediaStore 分支（API 29+ 与 29 以下两条路径）。注意 API 33+ 只有 `READ_MEDIA_AUDIO`，读不到非音频的 `.lrc`，SAF 目录是可靠路径。 | `metadata/SidecarLyrics.kt`、`metadata/LocalMetadata.kt` |
 | E02 | 非 FLAC 内嵌歌词 / P2 | 已实现：容器按文件头嗅探（`fLaC` / `ID3` / MP4）而非按 `tracks.container` 判断，因此错误扩展名不会决定是否读取标签。支持 FLAC VorbisComment、ID3v2 `USLT`/`ULT`（v2.2/2.3/2.4，四种文本编码）与 `TXXX` 回退、M4A/MP4 `©lyr` 与 Apple freeform。**明确不支持**：ID3 `SYLT`（二进制时间戳，无法在此环境验证，故不伪装支持）、Ogg/Opus/WMA/AIFF 歌词容器、`.wav` 内的 ID3 chunk。 | `metadata/EmbeddedLyrics.kt` |
-| E03 | 歌词及封面手动选择 / P2 | 已有自动匹配与重新匹配，没有候选列表、手动指定 LRC / 图片或歌词时间偏移编辑。验证用户选择可持久保存并明确覆盖规则。 | `metadata/MetadataRepository.kt`、`metadata/MetadataStore.kt`、`ui/LyricsSheet.kt` |
+| E03 | 歌词及封面手动选择 / P2 | 已实现：支持 LRCLIB 歌词候选与 MusicBrainz/Cover Art Archive 封面候选搜索选择（沿用 HTTPS/host 白名单与 5 MB/图片校验）、SAF 本地 `.lrc` / 本地图片导入、全屏歌词弹窗内的时间偏移调节（`±0.5s` / 归零，区间 `±30s`，v8 新增 `lyricsOffsetMs` 持久化），以及手动覆盖优先级（手动指定 > 内嵌 > 旁置 > 联网缓存）与一键恢复自动匹配。**已验证**：v7→v8 迁移与 `MetadataManualSelectionTest`（本地 LRC/图片导入、偏移调节与恢复自动）已在 API 37 模拟器通过；线上候选搜索与下载通过 `MockWebServer` 验证。**待真机验证**：真实联网候选列表联调。 | `metadata/MetadataRepository.kt`、`metadata/MetadataStore.kt`、`metadata/MetadataOffsetMigration.kt`、`ui/LyricsSheet.kt`、`ui/MetadataEditorSheet.kt` |
 | E04 | 跨来源文件去重 / P2 | **已按「隐藏 + 手动清理」实施**（所有者确认后）：新增可空 `identityKey` 列（v7 只追加迁移），身份取自「文件名 + 目录 + 大小 + 整秒修改时间」——目录参与是为了不让不同目录里同名同大小同时间的**不同**文件被当成同一个；整秒是因为媒体索引只报到秒而文档报到毫秒。资料库只展示代表行（显式导入 > 媒体索引 > 服务器），被隐藏的行保留在库中，歌单引用在读取时改指向代表行，因此**不会丢歌也不会丢歌单位置**；清理只在用户于「设置」中确认后执行，且先把歌单引用改指过去再删。**已验证**：v6→v7 迁移与 `retargetEntries` + 删除隐藏行已在 API 37 模拟器通过 `DatabaseMigrationTest`。**待真机验证**：两种来源指向同一真实文件时是否真的归到一组（依赖两个提供程序对目录的拼写一致）。 | `library/FileIdentity.kt`、`library/TrackIdentityMigration.kt`、`library/LibraryViewModel.kt`、`ui/SettingsContent.kt` |
 | E05 | 进程结束后的播放恢复 / P2 | 已实现：播放队列（`track.uri` 列表，保留重复项）、当前索引、播放进度与循环/随机模式以原子 JSON（`playback-state.json`）持久化并在 `PlaybackService` 启动与 `onPlaybackResumption` 时恢复；恢复后保持 `STATE_IDLE` 与 `playWhenReady = false`（绝不自动出声或预加载网络流），用户点击播放或选歌时按需 `prepare()` + `play()`；已失效本地文件、被撤销权限的 SAF/媒体来源或已移除服务器曲目会自动剔除并顺移索引/归零进度。**已验证**：`PlaybackRestorationTest` 已在 API 37 模拟器通过。**待真机验证**：真实系统强杀后台后的冷启动恢复与系统媒体控件触发 `onPlaybackResumption` 的联调。 | `playback/PlaybackRestoration.kt`、`playback/PlaybackService.kt`、`ui/PlayerScreen.kt` |
 | E06 | 本地歌单重命名与手动排序 / P2 | 已实现：本地歌单重命名（服务器歌单不提供入口）与歌单内上移/下移。重排采用事务内 `clearPlaylist` + 按新位置重插，绕开 `(playlistId, position)` 联合主键的瞬时冲突，并把整个列表重写为连续的 `0..n-1`；重复歌曲按位置索引处理，绝不去重。播放队列排序是另一套实现，未受影响。**已验证**：`PlaylistEditingTest`（2 项）已在 API 37 模拟器通过。 | `library/PlaylistOrder.kt`、`library/LibraryViewModel.kt`、`ui/ConvxLibrary.kt` |
@@ -316,8 +316,18 @@
 
 **本轮未验证**：需外部音频样本的仪器用例（`NcmContainerTest`、`NcmPlaybackTest`、`PlayerMotionTest`、`ConvxLibraryMotionTest`、`VisualFlowTest` 与 `MetadataIntegrationTest` 需 FLAC/MP3/M4A 样本的 3 项）、需隔离服务的用例（`SubsonicIntegrationTest`、`JellyfinIntegrationTest`）、真实后台被杀冷启动及系统媒体控件触发 `onPlaybackResumption`。
 
+### 2026-12-02（第二轮）：E03 歌词及封面手动选择与时间偏移
+
+| 改动 | 证据 |
+| --- | --- |
+| 数据库 v7 → v8（`MetadataOffsetMigration.kt`）为 `track_metadata` 追加 `lyricsOffsetMs`（`NOT NULL DEFAULT 0`），并在 `MetadataSource` 新增 `LYRICS_MANUAL` / `COVER_MANUAL`；`mergeMetadata` 固定优先级为「手动指定 > 文件内嵌 > 旁置 `.lrc` > 缓存远端」，歌词内容变化时自动归零旧偏移 | `MetadataOffsetMigrationTest`（3 项真 SQLite + 8.json 校验）、`MetadataMergeTest`（新增手动覆盖与偏移延续测试）；Room `DatabaseMigrationTest` 6 项在 `emulator-5554` API 37 通过 |
+| `Lyrics.kt` 增加 `clampLyricsOffset` / `applyLyricOffset` / `formatLyricsOffset`；`MetadataApi.kt` 新增 `searchLyricsCandidates` / `searchCoverCandidates` / `downloadCover`（严格复用 `isSupportedCoverUrl` 白名单与 5 MB / `image/*` 校验）；`MetadataRepository` 与 `LibraryViewModel` 新增候选选择、本地 `.lrc` 与图片导入、偏移持久化及清除恢复自动 | `MetadataSelectionTest`（3 项 JVM 单测含 `MockWebServer` 验证） |
+| UI 集成：`LyricsSheet` 增加 `±0.5s` / 归零偏移条与「手动选择」入口（`InlineLyrics` 使用独立标签 `open_inline_metadata_editor` 避免与全屏歌词弹窗标签冲突）；新增 `MetadataEditorSheet` 与 `MainActivity` 文件选择器对接 | `androidTest/MetadataManualSelectionTest`（已在 `emulator-5554` API 37 实测通过，1/1 OK）；本次最终改版后复跑全量 **273 项 JVM 单测**、`lintDebug`（0 错误）、`PlaybackRestorationTest`（1/1）及 `MetadataManualSelectionTest`（1/1）全部通过（与同日稍早通过的 17 项构成 **19 项**自包含仪器用例通过基线） |
+
+**本轮未验证**：需真机网络的 LRCLIB / MusicBrainz 在线候选联调，以及前述需外部样本或隔离服务的 11 项仪器测试。
+
 ### 收尾状态
 
-- **离线与代码基线**：**265 项 JVM 单测**全绿、`assembleDebug` / `assembleDebugAndroidTest` 通过、`lintDebug` **0 错误**（仅保留基线登记的构建脚本与 vendored 上游警告）。
-- **模拟器实测基线（`emulator-5554`，API 37）**：全部 17 项不依赖外部样本/外部服务的仪器测试已实测通过。
+- **离线与代码基线**：**273 项 JVM 单测**全绿、`assembleDebug` / `assembleDebugAndroidTest` 通过、`lintDebug` **0 错误**（仅保留基线登记的构建脚本与 vendored 上游警告）。
+- **模拟器实测基线（`emulator-5554`，API 37）**：19 项不依赖外部样本/外部服务的仪器测试已通过验证（其中 `PlaybackRestorationTest` 与 `MetadataManualSelectionTest` 在最终提交前最后一次代码修改后复跑通过，其余 17 项在同日 v8 构建上通过）。
 - **仍需外部条件的事项**：需真实样本/隔离服务的 11 项仪器测试（脚本 `scripts/run-instrumented-tests.ps1` 已就绪）；**V07 签名私钥**仍需所有者通过安全渠道移交；F01/F02（QMC / KGM）需要有权使用的真实样本与合法输入方式确认；F03/F04/F05/F06 需要平台决策、真实 Koel/Plex 服务器或账号。

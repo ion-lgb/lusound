@@ -11,6 +11,7 @@ import app.lusound.library.TRACK_IDENTITY_MIGRATION
 import app.lusound.library.TRACK_QUALITY_MIGRATION
 import app.lusound.library.TRACK_SOURCE_MIGRATION
 import app.lusound.library.TrackSource
+import app.lusound.metadata.METADATA_OFFSET_MIGRATION
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -29,7 +30,7 @@ class DatabaseMigrationTest {
             old.execSQL("INSERT INTO playlist_entries VALUES (1, 'content://test/1')")
             old.version = 1
         } finally { old.close() }
-        val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name).addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION).build()
+        val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name).addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION, METADATA_OFFSET_MIGRATION).build()
         try {
             assertEquals("Local", upgraded.library().getTracks().single().title)
             assertEquals(listOf("content://test/1"), upgraded.library().playlistTrackUris(1))
@@ -49,7 +50,7 @@ class DatabaseMigrationTest {
             old.execSQL("INSERT INTO servers VALUES ('existing', 'Music', 'https://music.example.com/', 'listener', 'encrypted-v2-value', 123, NULL)")
         } finally { old.close() }
         val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name)
-            .addMigrations(app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION).build()
+            .addMigrations(app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION, METADATA_OFFSET_MIGRATION).build()
         try {
             val server = requireNotNull(upgraded.servers().get("existing"))
             assertEquals("SUBSONIC", server.kind)
@@ -80,7 +81,7 @@ class DatabaseMigrationTest {
             old.execSQL("INSERT INTO track_metadata (uri,fingerprint,sourceRevision,lyrics,lyricsSource,checkedAt) VALUES ('content://media/1','fp','rev','[00:01.00]词','LRCLIB',123)")
         } finally { old.close() }
         val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name)
-            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION).build()
+            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION, METADATA_OFFSET_MIGRATION).build()
         try {
             val tracks = upgraded.library().getTracks().associateBy { it.uri }
             assertEquals(4, tracks.size)
@@ -131,7 +132,7 @@ class DatabaseMigrationTest {
             old.execSQL("INSERT INTO track_metadata (uri,fingerprint,sourceRevision,lyrics,lyricsSource,checkedAt) VALUES ('content://media/1','fp','rev','[00:01.00]词','LRCLIB',123)")
         } finally { old.close() }
         val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name)
-            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION).build()
+            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION, METADATA_OFFSET_MIGRATION).build()
         try {
             val track = upgraded.library().getTracks().single()
             assertEquals("一", track.title)
@@ -164,7 +165,7 @@ class DatabaseMigrationTest {
             old.execSQL("INSERT INTO playlist_entries VALUES (1,'content://media/1',0)")
         } finally { old.close() }
         val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name)
-            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION).build()
+            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION, METADATA_OFFSET_MIGRATION).build()
         try {
             val track = upgraded.library().getTracks().single()
             assertEquals("一", track.title)
@@ -181,6 +182,27 @@ class DatabaseMigrationTest {
             upgraded.library().retargetEntries("content://media/2", "content://media/1")
             upgraded.library().deleteTracks(listOf("content://media/2"))
             assertEquals(listOf("content://media/1", "content://media/1"), upgraded.library().playlistTrackUris(1))
+        } finally { upgraded.close(); context.deleteDatabase(name) }
+    }
+
+    /** The v7 → v8 migration appends `lyricsOffsetMs` with default 0 without disturbing existing rows. */
+    @Test fun metadataOffsetColumnDefaultsToZero() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "migration-${java.util.UUID.randomUUID()}.db"
+        val old = createLegacyDatabase(context, name, 7)
+        try {
+            old.execSQL("INSERT INTO tracks VALUES ('content://media/1','一','歌手','专辑','Music',1000,NULL,'flac','MEDIASTORE',NULL,1411,44100,16,NULL)")
+            old.execSQL("INSERT INTO track_metadata (uri,fingerprint,sourceRevision,lyrics,lyricsSource,checkedAt) VALUES ('content://media/1','fp','rev','[00:01.00]词','LRCLIB',123)")
+        } finally { old.close() }
+        val upgraded = Room.databaseBuilder(context, LibraryDatabase::class.java, name)
+            .addMigrations(SERVER_MIGRATION, app.lusound.cloud.JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, TRACK_SOURCE_MIGRATION, TRACK_QUALITY_MIGRATION, TRACK_IDENTITY_MIGRATION, METADATA_OFFSET_MIGRATION).build()
+        try {
+            val metadata = requireNotNull(upgraded.metadata().get("content://media/1"))
+            assertEquals("[00:01.00]词", metadata.lyrics)
+            assertEquals("LRCLIB", metadata.lyricsSource)
+            assertEquals(0L, metadata.lyricsOffsetMs)
+            upgraded.metadata().save(metadata.copy(lyricsOffsetMs = 1_500L))
+            assertEquals(1_500L, requireNotNull(upgraded.metadata().get("content://media/1")).lyricsOffsetMs)
         } finally { upgraded.close(); context.deleteDatabase(name) }
     }
 
