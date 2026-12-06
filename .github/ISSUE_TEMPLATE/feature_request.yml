@@ -1,0 +1,25 @@
+name: Feature Request / 功能建议
+description: 为琉声 LuSound 提出新功能、协议支持或交互优化建议
+title: "[Feat]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与需求背景
+      description: 描述你希望解决的听歌、资料库管理或私有云使用场景
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你期望的功能行为、界面交互或协议支持细节
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或参考（可选）
+      description: 如有相关客户端参考、协议文档或补充说明可填写在此

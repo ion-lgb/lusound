@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密反馈
+    url: https://github.com/ion-lgb/lusound/blob/main/SECURITY.md
+    about: 如发现安全问题，请查阅安全策略并通过私密渠道联系维护者，切勿提交公开 Issue。
+  - name: 架构与测试文档
+    url: https://github.com/ion-lgb/lusound/blob/main/docs/testing.md
+    about: 查阅本地构建、单元测试及私有云联调环境说明。

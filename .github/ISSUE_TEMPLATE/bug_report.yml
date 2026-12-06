@@ -1,0 +1,62 @@
+name: Bug Report / 问题反馈
+description: 反馈琉声 LuSound 在本地播放、私有云同步、歌词或界面中遇到的问题
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交问题反馈！涉及服务器配置或日志时，**请务必先移除密码、令牌、Cookie 及个人隐私信息**。
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本
+      description: 例如 v0.11.0（release 或 debug）
+      placeholder: v0.11.0
+    validations:
+      required: true
+  - type: input
+    id: device_env
+    attributes:
+      label: Android 版本与设备型号
+      placeholder: 例如 Android 15 / OnePlus 13
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: 涉及来源 / 模块
+      options:
+        - 本地音频 / 文件夹授权
+        - Navidrome / Subsonic
+        - Jellyfin
+        - Plex（实验性）
+        - NCM 流式播放
+        - 歌词 / 封面匹配
+        - 界面 / 动效 / 播放队列
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述发生了什么异常，以及预期行为是什么
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      value: |
+        1. 打开「...」
+        2. 执行「...」
+        3. 观察到...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 日志 / 截图 / 补充信息（可选）
+      description: 如涉及私有云服务器，请注明服务端版本（例如 Navidrome 0.63.2），并确保已脱敏敏感凭据
