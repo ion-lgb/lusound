@@ -76,10 +76,13 @@ internal fun sniffLyricsContainer(probe: ByteArray): LyricsContainer? = when {
 
 /** Reads the lyrics a local file carries in its own tags; null when it carries none. */
 internal fun readEmbeddedLyrics(context: Context, track: Track, uri: Uri): String? =
+    readEmbeddedLyrics(context, track.title, uri)
+
+internal fun readEmbeddedLyrics(context: Context, title: String, uri: Uri): String? =
     when (sniffLyricsContainer(readLyricsProbe(context, uri))) {
-        LyricsContainer.FLAC -> withExtractorInput(context, uri) { readFlacLyrics(it, track.title) }
-        LyricsContainer.ID3 -> withExtractorInput(context, uri) { readId3Lyrics(it, track.title) }
-        LyricsContainer.MP4 -> readMp4Lyrics(context, uri, track.title)
+        LyricsContainer.FLAC -> withExtractorInput(context, uri) { readFlacLyrics(it, title) }
+        LyricsContainer.ID3 -> withExtractorInput(context, uri) { readId3Lyrics(it, title) }
+        LyricsContainer.MP4 -> readMp4Lyrics(context, uri, title)
         null -> null
     }
 

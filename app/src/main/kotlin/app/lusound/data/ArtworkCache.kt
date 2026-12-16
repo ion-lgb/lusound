@@ -2,12 +2,17 @@ package app.lusound.data
 
 import android.content.Context
 import java.io.File
+import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Disk-backed cache for extracted local album artwork and downloaded cover images,
@@ -40,6 +45,42 @@ class ArtworkCache(val directory: File) {
         return File(directory, "$hashHex.$ext")
     }
 
+    /** Downloads and caches a remote cover image using platform-appropriate Referer headers. */
+    suspend fun fetchAndCache(url: String, httpClient: OkHttpClient): String? = withContext(Dispatchers.IO) {
+        val parsedUrl = url.toHttpUrlOrNull() ?: return@withContext null
+        for (ext in listOf("jpg", "png", "webp")) {
+            val existing = cachedFileForKey(url, ext)
+            if (existing.isFile) return@withContext existing.absolutePath
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(parsedUrl)
+            .header("User-Agent", DEFAULT_USER_AGENT)
+        val host = parsedUrl.host.lowercase(Locale.US)
+        when {
+            "gtimg.cn" in host || "qq.com" in host -> reqBuilder.header("Referer", "https://y.qq.com/")
+            "126.net" in host || "163.com" in host -> reqBuilder.header("Referer", "https://music.163.com/")
+            "kuwo.cn" in host -> reqBuilder.header("Referer", "https://www.kuwo.cn/")
+        }
+
+        try {
+            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val bytes = response.body.bytes()
+                if (bytes.isEmpty()) return@withContext null
+                ensureDirectory()
+                val ext = detectExtension(bytes)
+                val dest = cachedFileForKey(url, ext)
+                if (!dest.isFile) {
+                    writeAtomically(dest, bytes)
+                }
+                dest.absolutePath
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     suspend fun clearCache() = withContext(Dispatchers.IO) {
         directory.listFiles()?.forEach { file ->
             if (file.isFile) file.delete()
@@ -67,6 +108,9 @@ class ArtworkCache(val directory: File) {
     }
 
     companion object {
+        private const val DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
         fun sha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02x".format(it) }
