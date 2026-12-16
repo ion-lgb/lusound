@@ -394,6 +394,7 @@ class PluginManager(
             }
         }
         for (cat in catalogs) {
+            if (!cat.sourceKey.equals(track.sourceKey, ignoreCase = true)) continue
             val lyric = runCatching { cat.fetchLyric(track) }.getOrNull()
             if (lyric != null) return lyric
         }

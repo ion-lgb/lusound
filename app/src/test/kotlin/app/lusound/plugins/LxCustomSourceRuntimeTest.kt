@@ -172,6 +172,15 @@ class LxCustomSourceRuntimeTest {
         assertFalse(redacted.contains("abc"))
         assertFalse(redacted.contains("xyz"))
         assertTrue(redacted.contains("REDACTED"))
+
+        val redactedExtended = LxCustomSourceRuntime.redactSensitiveQuery(
+            "https://example.invalid/stream?key=abc&vkey=def&mask=ghi&id=42",
+        )
+        assertFalse(redactedExtended.contains("abc"))
+        assertFalse(redactedExtended.contains("def"))
+        assertFalse(redactedExtended.contains("ghi"))
+        assertTrue(redactedExtended.contains("id=42"))
+        assertTrue(redactedExtended.contains("REDACTED"))
     }
 
     @Test

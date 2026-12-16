@@ -11,6 +11,7 @@ object LxPlatformInfo {
         "kw" -> "酷我音乐"
         "kg" -> "酷狗音乐"
         "mg" -> "咪咕音乐"
+        "qs" -> "汽水音乐"
         "local" -> "本地"
         else -> sourceKey.uppercase(Locale.US)
     }

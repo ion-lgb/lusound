@@ -4,6 +4,8 @@ import app.lusound.core.model.InstalledPluginRecord
 import app.lusound.core.model.PluginException
 import app.lusound.core.model.PluginKind
 import app.lusound.core.model.PluginRemoteUpdateOutcome
+import app.lusound.core.model.Track
+import app.lusound.core.model.TrackSourceKind
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -11,6 +13,8 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -133,6 +137,43 @@ class PluginManagerTest {
             } finally {
                 manager.closeAll()
             }
+        }
+    }
+
+    @Test
+    fun catalogPluginLyricsOnlyServeMatchingSourceKey() = runBlocking {
+        val dir = tempFolder.newFolder("plugins-lyrics-scope")
+        val demoCatalogScript = """
+            /**
+             * @name Demo Catalog
+             * @sourceKey demo
+             */
+            globalThis.sonoraPlugin = {
+              id: 'demo-cat',
+              name: 'Demo Catalog',
+              sourceKey: 'demo',
+              async search() { return { tracks: [], total: 0, hasMore: false }; },
+              async getLyric(track) { return { lrc: '[00:00.00]Demo Only ' + track.title }; }
+            };
+        """.trimIndent()
+
+        val manager = PluginManager(InMemoryPluginPersistence(), dir, OkHttpClient())
+        try {
+            manager.installPlugin(demoCatalogScript, "demo-catalog.js")
+            val demoTrack = Track(
+                id = "remote:demo:1",
+                title = "Test",
+                artist = "Artist",
+                sourceKind = TrackSourceKind.REMOTE_PLUGIN,
+                sourceKey = "demo",
+                remoteId = "1",
+            )
+            val wyTrack = demoTrack.copy(id = "remote:wy:1", sourceKey = "wy")
+
+            assertNotNull(manager.fetchLyricFromPlugins(demoTrack))
+            assertNull(manager.fetchLyricFromPlugins(wyTrack))
+        } finally {
+            manager.closeAll()
         }
     }
 }

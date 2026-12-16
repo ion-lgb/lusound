@@ -505,7 +505,7 @@ class LxCustomSourceRuntime(
         fun redactSensitiveQuery(rawUrl: String): String {
             val parsed = rawUrl.toHttpUrlOrNull() ?: return rawUrl
             if (parsed.querySize == 0) return rawUrl
-            val sensitive = setOf("key", "apikey", "api_key", "token", "secret", "password", "pwd", "auth", "sign")
+            val sensitive = setOf("key", "apikey", "api_key", "token", "secret", "password", "pwd", "auth", "sign", "vkey", "mask")
             val builder = parsed.newBuilder()
             for (i in 0 until parsed.querySize) {
                 val name = parsed.queryParameterName(i)

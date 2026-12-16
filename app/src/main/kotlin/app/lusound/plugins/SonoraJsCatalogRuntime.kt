@@ -67,6 +67,9 @@ class SonoraJsCatalogRuntime(
     override val capabilities: Set<CatalogCapability>
         get() = _capabilities
 
+    val sourceKey: String
+        get() = _defaultSourceKey
+
     val logs: List<PluginDiagnosticLog>
         get() = _logs.toList()
 
