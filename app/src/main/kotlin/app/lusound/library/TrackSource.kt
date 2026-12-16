@@ -67,3 +67,56 @@ fun sourceLabel(track: Track): String = when {
     track.container == NCM_CONTAINER -> "来源：网易云"
     else -> "本地"
 }
+
+enum class OfflineAvailability {
+    AVAILABLE_OFFLINE,
+    ONLINE_ONLY,
+    PERMISSION_REQUIRED,
+}
+
+fun offlineAvailability(
+    track: Track,
+    hasMediaStorePermission: Boolean,
+    grantedUriPermissions: Set<String>,
+): OfflineAvailability = when (track.sourceKind) {
+    TrackSource.CLOUD -> OfflineAvailability.ONLINE_ONLY
+    TrackSource.MEDIASTORE -> if (track.uri.startsWith("file://") || hasMediaStorePermission) {
+        OfflineAvailability.AVAILABLE_OFFLINE
+    } else {
+        OfflineAvailability.PERMISSION_REQUIRED
+    }
+    TrackSource.DOCUMENT_TREE -> if (
+        track.uri.startsWith("file://") ||
+        (track.sourceRef != null && track.sourceRef in grantedUriPermissions)
+    ) {
+        OfflineAvailability.AVAILABLE_OFFLINE
+    } else {
+        OfflineAvailability.PERMISSION_REQUIRED
+    }
+    TrackSource.DOCUMENT -> if (track.uri.startsWith("file://") || track.uri in grantedUriPermissions) {
+        OfflineAvailability.AVAILABLE_OFFLINE
+    } else {
+        OfflineAvailability.PERMISSION_REQUIRED
+    }
+    else -> OfflineAvailability.PERMISSION_REQUIRED
+}
+
+fun availabilityLabel(availability: OfflineAvailability): String = when (availability) {
+    OfflineAvailability.AVAILABLE_OFFLINE -> "可离线"
+    OfflineAvailability.ONLINE_ONLY -> "需联网"
+    OfflineAvailability.PERMISSION_REQUIRED -> "需重新授权"
+}
+
+fun trackSubtitle(track: Track, availability: OfflineAvailability? = null): String = buildList {
+    add(track.artist.ifBlank { "未知艺术家" })
+    add(containerLabel(track.container))
+    add(sourceLabel(track))
+    availability?.let { add(availabilityLabel(it)) }
+}.joinToString(" · ")
+
+fun playerInfoLine(track: Track, availability: OfflineAvailability? = null): String = buildList {
+    add(sourceLabel(track))
+    availability?.let { add(availabilityLabel(it)) }
+    add(containerLabel(track.container))
+    add(qualityLabel(track))
+}.joinToString(" · ")

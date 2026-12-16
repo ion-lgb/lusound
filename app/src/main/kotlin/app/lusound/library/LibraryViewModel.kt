@@ -100,8 +100,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val mutableScanning = MutableStateFlow(false)
     val scanning = mutableScanning.asStateFlow()
     private val folderMutex = Mutex()
+    private val folderStateStore = FolderStateStore(folderStateFile(application))
     private val mutableFolders = MutableStateFlow<List<String>>(emptyList())
     val folders = mutableFolders.asStateFlow()
+    private val mutableFolderStates = MutableStateFlow<List<ManagedFolder>>(emptyList())
+    val folderStates = mutableFolderStates.asStateFlow()
+    private val mutableSourceHints = MutableStateFlow<List<DiscoveredSource>>(emptyList())
+    val sourceHints = mutableSourceHints.asStateFlow()
+    private val mutableGrantedUris = MutableStateFlow<Set<String>>(emptySet())
+    val grantedUriPermissions = mutableGrantedUris.asStateFlow()
     private val mutableFolderScanning = MutableStateFlow(false)
     val folderScanning = mutableFolderScanning.asStateFlow()
     private val mutableFolderStatus = MutableStateFlow<String?>(null)
@@ -138,6 +145,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     replaceMediaLibrary(database, scanned, getApplication())
                     scheduleMetadata(getApplication())
                 }
+                refreshAuthorizedFoldersLocked(force = true)
             } finally { mutableScanning.value = false }
         }
     }
@@ -147,6 +155,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             uris.forEach { uri ->
                 runLibraryOperation {
                     getApplication<Application>().contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    refreshGrantedUris()
                     database.library().upsertTracks(listOf(readAudioDocument(getApplication(), uri)))
                     scheduleMetadata(getApplication())
                 }
@@ -169,6 +178,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { folderMutex.withLock { runLibraryOperation { scanFolder(value.toUri()) } } }
     }
 
+    fun rescanAllFolders() {
+        viewModelScope.launch { refreshAuthorizedFoldersLocked(force = true, reportSummary = true) }
+    }
+
+    fun refreshAuthorizedFoldersIfDue(force: Boolean = false) {
+        viewModelScope.launch { refreshAuthorizedFoldersLocked(force = force, reportSummary = false) }
+    }
+
+    fun refreshFolderStates() {
+        viewModelScope.launch { folderMutex.withLock { runLibraryOperation { reloadFolders() } } }
+    }
+
     fun removeFolder(value: String, removed: () -> Unit) {
         viewModelScope.launch { folderMutex.withLock { runLibraryOperation {
             val resolver = getApplication<Application>().contentResolver
@@ -180,6 +201,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 database.library().getTracks().filter { it.sourceKind == TrackSource.DOCUMENT_TREE && it.sourceRef == value }.map { it.uri }
                     .chunked(500).forEach { database.library().deleteTracks(it) }
             }
+            folderStateStore.remove(value)
             reloadFolders()
             mutableFolderStatus.value = "已移除目录映射，原文件未删除"
             removed()
@@ -190,19 +212,76 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         mutableFolderScanning.value = true
         mutableFolderStatus.value = null
         try {
-            val snapshot = scanDocumentTree(getApplication(), uri)
-            replaceDocumentTree(database, snapshot)
+            val snapshot = syncDocumentTree(getApplication(), database, folderStateStore, uri)
             scheduleMetadata(getApplication())
             mutableFolderStatus.value = "已扫描 ${snapshot.tracks.size} 首音频；不支持的加密文件 ${snapshot.unsupportedFiles.size} 个"
-            reloadFolders()
-        } finally { mutableFolderScanning.value = false }
+        } finally {
+            runCatching { reloadFolders() }
+            mutableFolderScanning.value = false
+        }
+    }
+
+    private suspend fun refreshAuthorizedFoldersLocked(force: Boolean, reportSummary: Boolean = false) {
+        folderMutex.withLock {
+            val app = getApplication<Application>()
+            runCatching { reloadFolders() }
+            val granted = grantedTreeUris(app)
+            val targets = if (force) granted.sorted() else foldersDueForAutoRescan(granted, folderStateStore.readAll(), System.currentTimeMillis())
+            if (targets.isEmpty()) return
+            mutableFolderScanning.value = true
+            var totalTracks = 0
+            var totalUnsupported = 0
+            var failures = 0
+            try {
+                for (treeUri in targets) {
+                    try {
+                        val snapshot = syncDocumentTree(app, database, folderStateStore, treeUri.toUri())
+                        totalTracks += snapshot.tracks.size
+                        totalUnsupported += snapshot.unsupportedFiles.size
+                    } catch (_: IOException) {
+                        failures++
+                    } catch (_: SecurityException) {
+                        failures++
+                    } catch (_: IllegalArgumentException) {
+                        failures++
+                    }
+                }
+                if (totalTracks > 0) scheduleMetadata(app)
+                if (reportSummary || failures > 0) {
+                    mutableFolderStatus.value = if (failures == 0) {
+                        "已更新 ${targets.size} 个目录，共 $totalTracks 首音频；不支持的加密文件 $totalUnsupported 个"
+                    } else {
+                        "已扫描 ${targets.size - failures} 个目录，失败 $failures 个（原有歌曲已保留）"
+                    }
+                }
+            } finally {
+                runCatching { reloadFolders() }
+                mutableFolderScanning.value = false
+            }
+        }
     }
 
     private suspend fun reloadFolders() {
-        val granted = getApplication<Application>().contentResolver.persistedUriPermissions
-            .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }.map { it.uri.toString() }
-        val stored = database.library().getTracks().filter { it.sourceKind == TrackSource.DOCUMENT_TREE }.mapNotNull { it.sourceRef }
-        mutableFolders.value = (granted + stored).distinct().sorted()
+        val app = getApplication<Application>()
+        refreshGrantedUris()
+        val granted = grantedTreeUris(app)
+        val stored = database.library().getTracks()
+        val outcomes = folderStateStore.readAll()
+        val states = buildManagedFolders(granted, stored, outcomes, ::treeDisplayPath)
+        mutableFolderStates.value = states
+        mutableFolders.value = states.map { it.treeUri }
+        val grantedDocIds = granted.mapNotNull { treeUri ->
+            runCatching { DocumentsContract.getTreeDocumentId(treeUri.toUri()) }.getOrNull()
+        }.toSet()
+        mutableSourceHints.value = discoverAccessibleSourceHints(existingPublicMusicPaths(), grantedDocIds)
+        if (granted.isNotEmpty()) scheduleFolderSync(app) else cancelFolderSync(app)
+    }
+
+    private fun refreshGrantedUris() {
+        mutableGrantedUris.value = getApplication<Application>().contentResolver.persistedUriPermissions
+            .filter { it.isReadPermission }
+            .map { it.uri.toString() }
+            .toSet()
     }
 
     /**

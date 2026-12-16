@@ -3,6 +3,7 @@ package app.lusound.library
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.DataReader
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -48,6 +49,22 @@ internal fun readFlacStreamInfo(input: ExtractorInput): FlacStreamInfo? = try {
 } catch (_: IOException) {
     // A truncated or unreadable header is simply "no stream information", not a failed import.
     null
+}
+
+/** Reads FLAC STREAMINFO from an in-memory prefix without touching the filesystem. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+fun readFlacStreamInfo(bytes: ByteArray): FlacStreamInfo? {
+    var position = 0
+    val reader = DataReader { buffer, offset, length ->
+        val count = minOf(length, bytes.size - position)
+        if (count <= 0) -1
+        else {
+            System.arraycopy(bytes, position, buffer, offset, count)
+            position += count
+            count
+        }
+    }
+    return readFlacStreamInfo(DefaultExtractorInput(reader, 0, bytes.size.toLong()))
 }
 
 /**

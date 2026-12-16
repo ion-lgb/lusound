@@ -9,12 +9,16 @@ import java.security.MessageDigest
 /** Only already-visible cover artwork may be cached. Neither compressed audio nor PCM is written. */
 fun readNcmTrack(context: Context, uri: Uri): Track = openNcmFile(context, uri).use { file ->
     val header = file.header
-    val signature = ByteArray(4)
-    java.io.DataInputStream(file.input).readFully(signature)
-    val audio = decryptNcmBytes(signature, 0, header.keyStream)
-    if (!payloadMatchesDeclaredFormat(header.metadata.format, audio)) {
+    val availableAudio = (file.length - header.audioOffset).coerceAtLeast(0L)
+    if (availableAudio < 4L) throw NcmException("NCM 文件截断或没有完整音频头", null)
+    val probeLength = minOf(NCM_HEADER_PROBE_BYTES.toLong(), availableAudio).toInt()
+    val encryptedPrefix = ByteArray(probeLength)
+    java.io.DataInputStream(file.input).readFully(encryptedPrefix)
+    val decryptedPrefix = decryptNcmBytes(encryptedPrefix, 0, header.keyStream)
+    if (!payloadMatchesDeclaredFormat(header.metadata.format, decryptedPrefix)) {
         throw NcmException("NCM 解密后的音频标识与声明格式不一致", null)
     }
+    val flacInfo = ncmFlacStreamInfo(header.metadata.format, decryptedPrefix)
     val artwork = if (header.coverLength > 0) {
         file.input.channel.position(file.startOffset + header.coverOffset)
         val bytes = ByteArray(header.coverLength)
@@ -26,5 +30,18 @@ fun readNcmTrack(context: Context, uri: Uri): Track = openNcmFile(context, uri).
         cover.writeBytes(bytes)
         Uri.fromFile(cover).toString()
     } else null
-    Track(uri.toString(), header.metadata.title, header.metadata.artist, header.metadata.album, "授权导入", header.metadata.durationMs, artwork, app.lusound.library.NCM_CONTAINER, app.lusound.library.TrackSource.DOCUMENT, null)
+    Track(
+        uri = uri.toString(),
+        title = header.metadata.title,
+        artist = header.metadata.artist,
+        album = header.metadata.album,
+        folder = "授权导入",
+        durationMs = header.metadata.durationMs,
+        artworkUri = artwork,
+        container = app.lusound.library.NCM_CONTAINER,
+        sourceKind = app.lusound.library.TrackSource.DOCUMENT,
+        sourceRef = null,
+        sampleRateHz = flacInfo?.sampleRateHz,
+        bitDepth = flacInfo?.bitDepth,
+    )
 }

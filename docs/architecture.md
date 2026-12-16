@@ -55,6 +55,7 @@ Compose UI ──> ViewModel ──> CloudRepository / MetadataRepository ──
 13. **媒体服务导出是有意的**：`PlaybackService.onConnect` 拒绝一切非本应用且非受信任的控制器，音频会话命令只对本包开放。Lint 的 `ExportedService` 警告因此按理由抑制，不要「修」。
 14. **播放状态恢复不自动出声、不落明文/凭据**：`playback-state.json` 只保存 `track.uri` 队列、索引、进度与循环/随机模式（绝不保存凭据、在线流地址或解密音频，且保留重复队列条目）。服务重启恢复时必须保持 `playWhenReady = false` 且不主动 `prepare()`/`play()`，同时先在恢复完成前保护既有快照不被空播放器覆盖；已失效文件、撤销权限的来源或已移除服务器曲目必须在恢复时剔除并调整索引。
 15. **手动歌词/封面优先级与偏移归属**：`track_metadata` 的优先级固定为「手动指定（`LYRICS_MANUAL` / `COVER_MANUAL`）> 文件内嵌 > 旁置 `.lrc` > 联网缓存」；`lyricsOffsetMs` 仅在合并后的歌词文本与缓存歌词文本一致时保留，歌词被替换、手动清除或触发 `invalidate()` 时必须重置为 `0`。手动搜索封面与下载同样受 `isSupportedCoverUrl` 白名单限制。
+16. **SAF 目录持续更新与权限失效保护**：前台恢复（`ON_RESUME` 节流）与后台 `FolderSyncWorker` 必须复用 `scanDocumentTree` + `replaceDocumentTree`，任何扫描失败或读取权限失效都不得删除已入库的 `DOCUMENT_TREE` 曲目及其歌单条目；目录引导仅可探测公开共享存储路径，不得访问或绕过 `Android/data` 私有目录。
 
 ## 验证分层
 

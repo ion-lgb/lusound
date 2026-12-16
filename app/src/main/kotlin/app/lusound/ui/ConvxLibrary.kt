@@ -59,7 +59,7 @@ fun LibraryContent(tracks: List<Track>, playlists: List<Playlist>, entries: List
     requestPermission: () -> Unit, importFiles: () -> Unit, refresh: () -> Unit, createPlaylist: () -> Unit,
     play: (List<Track>, Int) -> Unit, add: (Track) -> Unit, currentId: String?, playing: Boolean,
     settings: () -> Unit, scroll: FloatingTabBarScrollConnection, searchRequest: Int, searchHandled: () -> Unit,
-    renamePlaylist: (Playlist) -> Unit, moveEntry: (Int, Int) -> Unit) {
+    renamePlaylist: (Playlist) -> Unit, moveEntry: (Int, Int) -> Unit, availabilityFor: (Track) -> OfflineAvailability? = { null }) {
     val pageState = rememberSaveableStateHolder()
     SharedTransitionLayout {
         AnimatedContent(LibraryPage(tab, group), Modifier.fillMaxSize(), transitionSpec = {
@@ -181,7 +181,7 @@ fun LibraryContent(tracks: List<Track>, playlists: List<Playlist>, entries: List
                                 val reorder: ((Int, Int) -> Unit)? = if (editable == null) null else moveEntry
                                 Column(Modifier.animateItem()) {
                                     PlaylistEntryRow(track, currentId == track.uri, playing && currentId == track.uri, index, visible.lastIndex,
-                                        reorder, { play(visible, index) }, { add(track) })
+                                        reorder, { play(visible, index) }, { add(track) }, availabilityFor(track))
                                     HorizontalDivider(Modifier.padding(start = 80.dp, end = 20.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                                 }
                             }

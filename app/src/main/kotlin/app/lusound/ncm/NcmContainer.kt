@@ -1,5 +1,7 @@
 package app.lusound.ncm
 
+import app.lusound.library.FlacStreamInfo
+import app.lusound.library.readFlacStreamInfo
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -133,3 +135,10 @@ private fun isMpegFrameSync(signature: ByteArray): Boolean =
 
 private val FLAC_MARKER = "fLaC".toByteArray(Charsets.US_ASCII)
 private val ID3_MARKER = "ID3".toByteArray(Charsets.US_ASCII)
+
+/** 4-byte FLAC marker + 4-byte metadata block header + 34-byte STREAMINFO block. */
+const val NCM_HEADER_PROBE_BYTES: Int = 42
+
+/** Extracts FLAC sample rate and bit depth from an already-decrypted in-memory prefix. */
+fun ncmFlacStreamInfo(declaredFormat: String, decryptedPrefix: ByteArray): FlacStreamInfo? =
+    if (declaredFormat == "flac") readFlacStreamInfo(decryptedPrefix) else null

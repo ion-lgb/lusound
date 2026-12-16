@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
                     if (event == Lifecycle.Event.ON_RESUME) {
                         hasPermission = ContextCompat.checkSelfPermission(this@MainActivity, audioPermission) == PackageManager.PERMISSION_GRANTED
                         if (hasPermission) library.startObserving()
+                        library.refreshAuthorizedFoldersIfDue()
                     }
                 }
                 lifecycle.addObserver(observer)
@@ -80,7 +81,7 @@ class MainActivity : ComponentActivity() {
             LuSoundApp(library, controller, hasPermission,
                 { requestAudio.launch(audioPermission) },
                 { import.launch(arrayOf("audio/*", "application/octet-stream")) },
-                { importFolder.launch(null) },
+                { initialUri -> importFolder.launch(initialUri) },
                 {
                     if (Build.VERSION.SDK_INT >= 33) requestNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },

@@ -100,6 +100,7 @@ class MetadataManualSelectionTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("mini_player").performClick()
             compose.onNodeWithTag("player_screen").assertIsDisplayed()
+            compose.onNodeWithTag("player_quality").assertTextContains("本地 · 可离线 · WAV", substring = true)
             compose.onNodeWithTag("open_lyrics").performScrollTo().performClick()
             compose.onNodeWithTag("fullscreen_lyrics").performClick()
 

@@ -42,9 +42,9 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import app.lusound.library.OfflineAvailability
 import app.lusound.library.Track
-import app.lusound.library.containerLabel
-import app.lusound.library.qualityLabel
+import app.lusound.library.playerInfoLine
 import app.lusound.metadata.TrackMetadata
 import coil3.compose.AsyncImage
 import com.convx.music.ui.component.backdrop.catalog.components.LiquidSlider
@@ -113,11 +113,12 @@ fun PlayerOverlay(
     motion: PlayerMotion,
     onAdjustOffset: ((Long) -> Unit)? = null,
     onOpenEditor: (() -> Unit)? = null,
+    availability: OfflineAvailability? = null,
 ) {
     SideEffect { motion.previousTrack.value = { controller.seekToPreviousMediaItem() } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { motion.fullRect.value = it.boundsInRoot() }) {
         if (motion.progress > 0f || motion.dragging.value) {
-            PlayerScreen(controller, state, metadata, track, retryMetadata, { collapsePlayer(motion) }, equalizer, motion, onAdjustOffset, onOpenEditor)
+            PlayerScreen(controller, state, metadata, track, retryMetadata, { collapsePlayer(motion) }, equalizer, motion, onAdjustOffset, onOpenEditor, availability)
         }
         PlayerMorphOverlay(motion, state.artwork, MaterialTheme.colorScheme.surfaceContainer)
     }
@@ -136,6 +137,7 @@ fun PlayerScreen(
     motion: PlayerMotion,
     onAdjustOffset: ((Long) -> Unit)? = null,
     onOpenEditor: (() -> Unit)? = null,
+    availability: OfflineAvailability? = null,
 ) {
     val backdrop = rememberLayerBackdrop()
     var queueOpen by remember { mutableStateOf(false) }
@@ -178,7 +180,7 @@ fun PlayerScreen(
                         // Only for the presentation that is actually current: mid-transition the outgoing
                         // item must show nothing rather than the incoming track's quality.
                         if (track != null && item.mediaId == track.uri) {
-                            Text("${containerLabel(track.container)} · ${qualityLabel(track)}", Modifier.padding(top = 2.dp).testTag("player_quality"),
+                            Text(playerInfoLine(track, availability), Modifier.padding(top = 2.dp).testTag("player_quality"),
                                 fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

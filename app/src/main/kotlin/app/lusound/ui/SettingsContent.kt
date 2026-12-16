@@ -62,7 +62,7 @@ private fun DuplicateCleanup(library: app.lusound.library.LibraryViewModel) {
 }
 
 @Composable
-fun SettingsContent(importFiles: () -> Unit, requestNotifications: () -> Unit, equalizer: () -> Unit, servers: app.lusound.cloud.ServersViewModel, library: app.lusound.library.LibraryViewModel, importFolder: () -> Unit, folderRemoved: (String) -> Unit, removed: (String) -> Unit, back: () -> Unit, scroll: FloatingTabBarScrollConnection) {
+fun SettingsContent(importFiles: () -> Unit, requestNotifications: () -> Unit, equalizer: () -> Unit, servers: app.lusound.cloud.ServersViewModel, library: app.lusound.library.LibraryViewModel, importFolder: (android.net.Uri?) -> Unit, folderRemoved: (String) -> Unit, removed: (String) -> Unit, back: () -> Unit, scroll: FloatingTabBarScrollConnection) {
     val links = LocalUriHandler.current
     val list = rememberScrollState()
     val threshold = with(LocalDensity.current) { 100.dp.toPx() }

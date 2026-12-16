@@ -45,11 +45,13 @@
 
 ### F03 · 跨应用加密歌曲自动发现与持续更新
 
-- **状态 / 优先级**：部分完成 / P1。
-- **现状**：用户可以手动选择文件或授权目录；目录内有效 NCM 可与标准歌曲混合导入。尚无网易云 / QQ / 酷狗下载目录的自动发现流程，SAF 目录更新依赖手动重扫。
-- **待做**：在系统允许读取的范围内提供来源目录发现、授权引导、扫描状态及更新策略；按新文件、删除、权限失效分别处理。应复用现有目录导入，避免建立第二套音乐库。
-- **入口**：[DocumentTreeScanner.kt](../app/src/main/kotlin/app/lusound/library/DocumentTreeScanner.kt)、[LibraryViewModel.kt](../app/src/main/kotlin/app/lusound/library/LibraryViewModel.kt)、[FolderSettings.kt](../app/src/main/kotlin/app/lusound/ui/FolderSettings.kt)。
-- **验收**：授权目录内新增歌曲可按约定策略出现，失效授权有恢复入口，失败不清空已有库；显示真实扫描范围和不支持格式。
+- **状态 / 优先级**：已实现（在 Android 公开存储与 SAF 边界内）/ P1。
+- **现状**：
+  - 公开目录发现与授权引导：`FolderDiscovery.kt` 预设网易云（`netease/cloudmusic/Music`）、QQ 音乐（`qqmusic/song`）、酷狗（`kgmusic/download`）及系统音乐目录（`Music`），仅检查共享存储公开路径存在性（不探测也不绕过 `Android/data` 私有目录），结合已授权 SAF 树路径提示「已检测到目录 / 已授权 / 常见路径」，并支持「去授权」预定位目录选择器；同时如实说明支持范围与 QMC/KGM 暂不支持。
+  - 持续更新与健康状态：回到应用前台（`MainActivity ON_RESUME`，5 分钟节流）、手动刷新资料库及后台每 6 小时（`FolderSyncWorker`）自动重扫已授权 SAF 目录；每次结果以原子 JSON（`folder-scan-state.json`）持久化，展示真实音频数量、不支持加密文件数量/文件名样例、扫描失败错误及权限失效状态（`FolderHealth.ACTIVE / PERMISSION_EXPIRED / SCAN_FAILED`）。
+  - 失败与权限保护：扫描失败或 SAF 读取权限被撤销时，保留现有 `tracks` 与歌单条目不清空，并在设置页提供「重新授权」与「全部重新扫描」入口。
+- **入口**：[FolderDiscovery.kt](../app/src/main/kotlin/app/lusound/library/FolderDiscovery.kt)、[FolderSyncWorker.kt](../app/src/main/kotlin/app/lusound/library/FolderSyncWorker.kt)、[DocumentTreeScanner.kt](../app/src/main/kotlin/app/lusound/library/DocumentTreeScanner.kt)、[LibraryViewModel.kt](../app/src/main/kotlin/app/lusound/library/LibraryViewModel.kt)、[FolderSettings.kt](../app/src/main/kotlin/app/lusound/ui/FolderSettings.kt)。
+- **验收**：授权目录新增/删除歌曲同步、损坏文件报错不删库、权限撤销保留旧曲目与恢复入口已在 JVM（`FolderDiscoveryTest` 5 项）与 API 37 模拟器（`DocumentTreeTest`、`FolderAutoUpdateTest`）实测通过。
 - **平台边界**：不能把“自动发现”承诺成普通权限可遍历其他应用私有目录。当前没有 Root / Shizuku，也没有绕过 `Android/data` 限制的实现；这类权限扩展不是已批准范围。
 
 ### F04 · Koel 原生服务器接入
@@ -80,13 +82,13 @@
 
 ### F07 · 统一的播放来源状态与音质信息
 
-- **状态 / 优先级**：部分完成 / P2（来源模型、容器归一与音质字段及展示已落地；离线可用性状态未做）。
+- **状态 / 优先级**：已实现（离线单测与核心仪器测试通过；真机媒体库与真实 NCM 样本仍待实测） / P2。
 - **现状**：来源已经模型化。`tracks` 现在用 `sourceKind`（`MEDIASTORE` / `DOCUMENT` / `DOCUMENT_TREE` / `CLOUD`）加 `sourceRef`（授权目录 URI 或服务器 ID）表达来源，取代了原先把来源类型、目录 URI、服务器 ID 三种含义挤进一个 `origin` 字符串、再由五处代码按字符串前缀反解的做法。容器标签也统一了：MediaStore 上报的 MIME 子类型（`mpeg`、`mp4`、`x-wav`）在写入前归一为 `mp3`、`m4a`、`wav`。
-  音质字段已加入（v6 迁移，三列可空）：`bitrateKbps`、`sampleRateHz`、`bitDepth`。**有数据才填，未知即未知**——显示层由 `qualityLabel()` 渲染，一无所知时显示"音质未知"，绝不从容器名推断（`.flac` 不等于 16 bit/44.1 kHz，`.mp3` 不等于 320 kbps）。当前的数据来源：MediaStore 的 `bitrate` 列（API 30+，**零额外 I/O**）、文档/目录导入时已打开的 `MediaMetadataRetriever`（码率；采样率需 API 31+）、以及 Android 16 / T 扩展 15+ 上的 `samplerate`、`bits_per_sample` 列。播放器标题下方显示"容器 · 音质"。
-  仍然缺少：FLAC 位深（元数据通道已经解析 `FlacStreamMetadata`，本可零额外 I/O 取得，但那是 metadata 层、写入 `tracks` 属跨层，需要先决定接缝放哪；`readAudioDocument` 里的 `MediaMetadataRetriever` 不提供位深）；离线可用性状态。
-- **待做**：决定 FLAC 位深的取值位置（在 metadata 层解析后回写 `tracks` 需要一条明确的接缝，或改成在导入路径用 Media3 读一次文件头）；补离线可用性状态。云端音质已完成：Subsonic 的 `bitRate`（kbps）与 `samplingRate`（Hz）、Plex 的 `Media.bitrate`（kbps）、Jellyfin 的 `MediaSources[].Bitrate` 与音频流的 `SampleRate`/`BitDepth`（bps 统一换算为 kbps，换算只在 `bitrateKbps()` 一处发生）。
-- **入口**：[TrackSource.kt](../app/src/main/kotlin/app/lusound/library/TrackSource.kt)、[TrackQuality.kt](../app/src/main/kotlin/app/lusound/library/TrackQuality.kt)、[TrackQualityMigration.kt](../app/src/main/kotlin/app/lusound/library/TrackQualityMigration.kt)、[TrackSourceMigration.kt](../app/src/main/kotlin/app/lusound/library/TrackSourceMigration.kt)、[LibraryDatabase.kt](../app/src/main/kotlin/app/lusound/library/LibraryDatabase.kt)、[MediaScanner.kt](../app/src/main/kotlin/app/lusound/library/MediaScanner.kt)、[PlayerScreen.kt](../app/src/main/kotlin/app/lusound/ui/PlayerScreen.kt)、[CloudRepository.kt](../app/src/main/kotlin/app/lusound/cloud/CloudRepository.kt)。
-- **验收**：本地、NCM 和多服务器歌曲混排时来源与格式准确；音质未知显示未知，不能仅凭扩展名推断码率或位深。来源拆分、容器归一与音质展示规则已在 JVM 层验证（`TrackSourceTest`、`TrackQualityTest`、两个迁移测试）；**数据库迁移 1/2/4/5/6→7 已在 API 37 模拟器通过 `DatabaseMigrationTest` 实测**，各来源在真实设备媒体库中的实际取值仍需真机样本确认，见 [testing.md](testing.md)。
+  音质字段已加入（v6 迁移，三列可空）：`bitrateKbps`、`sampleRateHz`、`bitDepth`。**有数据才填，未知即未知**——显示层由 `qualityLabel()` 渲染，一无所知时显示"音质未知"，绝不从容器名推断（`.flac` 不等于 16 bit/44.1 kHz，`.mp3` 不等于 320 kbps）。本地 FLAC 位深与采样率已在导入阶段通过 [FlacStreamInfo.kt](../app/src/main/kotlin/app/lusound/library/FlacStreamInfo.kt) 落地；针对 NCM 内嵌 FLAC，[NcmContainer.kt](../app/src/main/kotlin/app/lusound/ncm/NcmContainer.kt) 与 [NcmImport.kt](../app/src/main/kotlin/app/lusound/ncm/NcmImport.kt) 仅在内存解密前 `42` 字节头探针（`NCM_HEADER_PROBE_BYTES`）后调用 `ncmFlacStreamInfo()` / `readFlacStreamInfo(ByteArray)` 提取 `sampleRateHz` 与 `bitDepth`（零临时文件落盘，`ncm` MP3 保持 `bitrateKbps = null`）。
+  统一的离线可用性状态已在 [TrackSource.kt](../app/src/main/kotlin/app/lusound/library/TrackSource.kt) 中落地：`OfflineAvailability`（`AVAILABLE_OFFLINE` / `ONLINE_ONLY` / `PERMISSION_REQUIRED`）、`offlineAvailability()`、`availabilityLabel()`、`trackSubtitle()` 与 `playerInfoLine()`；[LibraryViewModel.kt](../app/src/main/kotlin/app/lusound/library/LibraryViewModel.kt) 暴露 `grantedUriPermissions`，并在 [LuSoundApp.kt](../app/src/main/kotlin/app/lusound/ui/LuSoundApp.kt)、[ConvxLibrary.kt](../app/src/main/kotlin/app/lusound/ui/ConvxLibrary.kt) 与 [PlayerScreen.kt](../app/src/main/kotlin/app/lusound/ui/PlayerScreen.kt) 中统一渲染为列表副标题与播放器 `player_quality` 信息行（如「来源 · 可离线/仅在线/需重新授权 · 容器 · 音质」）。
+- **待做**：云端音质与本地/SAF/NCM(FLAC) 提取及离线可用性状态展示均已完成；仅余真实 NCM 样本（`ncm-sample.ncm`）与各品牌真机媒体库样本的外部实测确认。
+- **入口**：[TrackSource.kt](../app/src/main/kotlin/app/lusound/library/TrackSource.kt)、[TrackQuality.kt](../app/src/main/kotlin/app/lusound/library/TrackQuality.kt)、[FlacStreamInfo.kt](../app/src/main/kotlin/app/lusound/library/FlacStreamInfo.kt)、[NcmContainer.kt](../app/src/main/kotlin/app/lusound/ncm/NcmContainer.kt)、[NcmImport.kt](../app/src/main/kotlin/app/lusound/ncm/NcmImport.kt)、[LibraryViewModel.kt](../app/src/main/kotlin/app/lusound/library/LibraryViewModel.kt)、[PlayerScreen.kt](../app/src/main/kotlin/app/lusound/ui/PlayerScreen.kt)、[CloudRepository.kt](../app/src/main/kotlin/app/lusound/cloud/CloudRepository.kt)。
+- **验收**：本地、NCM 和多服务器歌曲混排时来源、离线状态与格式准确；音质未知显示未知，不能仅凭扩展名推断码率或位深。来源拆分、容器归一、NCM 内存 FLAC 探针与离线可用性规则已在 JVM 层验证（`TrackSourceTest`、`TrackQualityTest`、`FlacStreamInfoTest`、两个迁移测试）；`emulator-5554`（API 37）已实测通过 `FolderAutoUpdateTest`（「可离线」→「需重新授权」→「可离线」实时联动）与 `MetadataManualSelectionTest`（`player_quality` 展示「本地 · 可离线 · WAV」）；真实 NCM 样本及真机媒体库字段仍需外部样本确认，见 [testing.md](testing.md)。
 
 ## 二、未添加的可选补全功能
 
@@ -326,8 +328,26 @@
 
 **本轮未验证**：需真机网络的 LRCLIB / MusicBrainz 在线候选联调，以及前述需外部样本或隔离服务的 11 项仪器测试。
 
+### 2026-12-03：F03 跨应用加密歌曲自动发现与持续更新
+
+| 改动 | 证据 |
+| --- | --- |
+| 新增纯 Kotlin 目录发现与状态模块 `FolderDiscovery.kt`：预设网易云 / QQ / 酷狗 / 系统 `Music` 公开目录引导（严禁探测 `Android/data`）、树覆盖判定 `isTreeCoveringDocumentId`、原子持久化 `FolderStateStore`、`FolderHealth` 状态汇总（`ACTIVE` / `PERMISSION_EXPIRED` / `SCAN_FAILED`）及 5 分钟自动重扫策略 | `FolderDiscoveryTest`（5 项 JVM 单测全绿） |
+| 新增 `FolderSyncWorker.kt` 与前台/手动更新串联：`MainActivity ON_RESUME` 节流触发、手动刷新同步重扫已授权 SAF 目录、WorkManager 每 6 小时后台同步；`FolderSettings` 展示真实曲目数、不支持加密文件数/样例、扫描失败提示、权限失效恢复入口（「重新授权」）及常见目录引导 | `androidTest/FolderAutoUpdateTest`、`DocumentTreeTest`、`PlaybackRestorationTest`、`MetadataManualSelectionTest` 在 `emulator-5554` API 37 实测通过（1 + 3 = 4 项全绿）；全量 **278 项 JVM 单测**与 `lintDebug`（0 错误）全部通过 |
+
+**本轮未验证**：真机安装网易云 / QQ / 酷狗客户端后通过系统 SAF 弹框实点授权目录，以及后台 6 小时 `FolderSyncWorker` 实际调度窗口。
+
+### 2026-12-03（第二轮）：F07 收尾（NCM 内 FLAC 位深与离线可用性状态）
+
+| 改动 | 证据 |
+| --- | --- |
+| `FlacStreamInfo.kt` 新增 `readFlacStreamInfo(ByteArray)` 内存探针，`NcmContainer.kt` / `NcmImport.kt` 解密前 `42` 字节头调用 `ncmFlacStreamInfo()` 解析 NCM 内嵌 FLAC 的采样率与位深，不写入任何明文或临时音频文件，`ncm` MP3 保持 `bitrateKbps = null` | `FlacStreamInfoTest` 等全量 **281 项 JVM 单测**（31 个测试类，0 失败、0 跳过）与 `lintDebug`（0 错误）全部通过 |
+| `TrackSource.kt` 新增 `OfflineAvailability`（`AVAILABLE_OFFLINE` / `ONLINE_ONLY` / `PERMISSION_REQUIRED`）、`offlineAvailability()`、`availabilityLabel()`、`trackSubtitle()` 与 `playerInfoLine()`；`LibraryViewModel.kt` 同步刷新 `grantedUriPermissions`，驱动 `LuSoundApp.kt`、`ConvxLibrary.kt` 与 `PlayerScreen.kt` 统一展示来源、离线状态与音质信息 | `emulator-5554`（API 37）实测通过 `PlaybackRestorationTest`（1/1）及 `DocumentTreeTest`、`FolderAutoUpdateTest`、`MetadataManualSelectionTest`（3/3，含列表「可离线」↔「需重新授权」切换及 `player_quality`「本地 · 可离线 · WAV」） |
+
+**本轮未验证**：真实 NCM 样本（`ncm-sample.ncm`）播放与解析实测，以及多品牌真机 MediaStore 音频扩展列实测。
+
 ### 收尾状态
 
-- **离线与代码基线**：**273 项 JVM 单测**全绿、`assembleDebug` / `assembleDebugAndroidTest` 通过、`lintDebug` **0 错误**（仅保留基线登记的构建脚本与 vendored 上游警告）。
-- **模拟器实测基线（`emulator-5554`，API 37）**：19 项不依赖外部样本/外部服务的仪器测试已通过验证（其中 `PlaybackRestorationTest` 与 `MetadataManualSelectionTest` 在最终提交前最后一次代码修改后复跑通过，其余 17 项在同日 v8 构建上通过）。
-- **仍需外部条件的事项**：需真实样本/隔离服务的 11 项仪器测试（脚本 `scripts/run-instrumented-tests.ps1` 已就绪）；**V07 签名私钥**仍需所有者通过安全渠道移交；F01/F02（QMC / KGM）需要有权使用的真实样本与合法输入方式确认；F03/F04/F05/F06 需要平台决策、真实 Koel/Plex 服务器或账号。
+- **离线与代码基线**：**281 项 JVM 单测**全绿、`assembleDebug` / `assembleDebugAndroidTest` 通过、`lintDebug` **0 错误**（仅保留基线登记的 28 条构建脚本与 vendored 上游警告）。
+- **模拟器实测基线（`emulator-5554`，API 37）**：20 项不依赖外部样本/外部服务的仪器测试均已通过（本轮 F07 最终改动后复跑通过 `PlaybackRestorationTest`、`DocumentTreeTest`、`FolderAutoUpdateTest`、`MetadataManualSelectionTest` 共 4 项，其余 16 项在同设备前序基线通过）。
+- **仍需外部条件的事项**：需真实样本/隔离服务的 11 项仪器测试（脚本 `scripts/run-instrumented-tests.ps1` 已就绪）；**V07 签名私钥**仍需所有者通过安全渠道移交；F01/F02（QMC / KGM）需要有权使用的真实样本与合法输入方式确认；F04/F05/F06 需要平台决策、真实 Koel/Plex 服务器或账号。

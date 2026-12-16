@@ -56,7 +56,7 @@ enum class LibraryTab(val label: String) { SONGS("歌曲"), ALBUMS("专辑"), AR
 
 @Composable
 fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermission: Boolean,
-    requestPermission: () -> Unit, importFiles: () -> Unit, importFolder: () -> Unit, requestNotifications: () -> Unit, openEqualizer: () -> Unit,
+    requestPermission: () -> Unit, importFiles: () -> Unit, importFolder: (android.net.Uri?) -> Unit, requestNotifications: () -> Unit, openEqualizer: () -> Unit,
     importManualLyrics: (Track) -> Unit = {}, importManualCover: (Track) -> Unit = {}) {
     val servers: app.lusound.cloud.ServersViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     LuSoundTheme {
@@ -69,6 +69,8 @@ fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermi
         val entries by library.entries.collectAsStateWithLifecycle()
         val scanning by library.scanning.collectAsStateWithLifecycle()
         val error by library.error.collectAsStateWithLifecycle()
+        val grantedUris by library.grantedUriPermissions.collectAsStateWithLifecycle()
+        val availabilityFor: (Track) -> OfflineAvailability = { offlineAvailability(it, hasPermission, grantedUris) }
         var tab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
         var group by rememberSaveable { mutableStateOf<String?>(null) }
         var searchRequest by remember { mutableIntStateOf(0) }
@@ -134,7 +136,8 @@ fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermi
                         requestPermission, importFiles, library::refresh, { createPlaylist = true }, ::play, { addTrack = it },
                         playback.mediaId, playback.playing, { settings = true }, navScroll, searchRequest, { searchRequest = 0 },
                         { playlist -> renamedPlaylist = playlist.name; renamePlaylist = playlist },
-                        { from, to -> group?.toLongOrNull()?.let { library.moveInPlaylist(it, from, to) } })
+                        { from, to -> group?.toLongOrNull()?.let { library.moveInPlaylist(it, from, to) } },
+                        availabilityFor)
                     }
                 }
             }
@@ -156,6 +159,7 @@ fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermi
                 motion = playerMotion,
                 onAdjustOffset = currentTrack?.let { target -> { offsetMs -> library.setLyricsOffset(target, offsetMs) } },
                 onOpenEditor = currentTrack?.let { target -> { editMetadataTrack = target } },
+                availability = currentTrack?.let(availabilityFor),
             )
         }
         editMetadataTrack?.let { target ->
@@ -218,7 +222,7 @@ fun ActionIcon(icon: ImageVector, label: String, tag: String, action: () -> Unit
  */
 @Composable
 fun TrackRow(track: Track, current: Boolean, playing: Boolean, play: () -> Unit, add: () -> Unit,
-    modifier: Modifier = Modifier) {
+    modifier: Modifier = Modifier, availability: OfflineAvailability? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).then(modifier).clip(ContinuousRoundedRectangle(12.dp)).background(if (current) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
         .clickable(onClick = play).testTag("track_${track.uri}").padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
@@ -227,7 +231,7 @@ fun TrackRow(track: Track, current: Boolean, playing: Boolean, play: () -> Unit,
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-            Text("${track.artist.ifBlank { "未知艺术家" }} · ${containerLabel(track.container)} · ${sourceLabel(track)}", maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(trackSubtitle(track, availability), maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
         ActionIcon(Icons.AutoMirrored.Rounded.PlaylistAdd, "添加到歌单", "add_${track.uri}", add)
     }
@@ -243,9 +247,9 @@ fun TrackRow(track: Track, current: Boolean, playing: Boolean, play: () -> Unit,
  */
 @Composable
 fun PlaylistEntryRow(track: Track, current: Boolean, playing: Boolean, index: Int, lastIndex: Int,
-    move: ((Int, Int) -> Unit)?, play: () -> Unit, add: () -> Unit) {
+    move: ((Int, Int) -> Unit)?, play: () -> Unit, add: () -> Unit, availability: OfflineAvailability? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-        TrackRow(track, current, playing, play, add, Modifier.weight(1f))
+        TrackRow(track, current, playing, play, add, Modifier.weight(1f), availability)
         if (move != null) {
             ActionIcon(Icons.Rounded.ArrowUpward, "上移 ${track.title}", "playlist_up_$index", { move(index, index - 1) }, index > 0)
             ActionIcon(Icons.Rounded.ArrowDownward, "下移 ${track.title}", "playlist_down_$index", { move(index, index + 1) }, index < lastIndex)
