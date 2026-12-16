@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import app.lusound.audio.SonoraAudioBridge
 import app.lusound.core.model.AudioQuality
 import app.lusound.core.model.LocalOriginKind
 import app.lusound.core.model.Track
@@ -72,23 +73,27 @@ fun normalizeCodec(mimeOrExt: String): String {
         .lowercase(Locale.US)
         .removePrefix("audio/")
         .removePrefix("x-")
-    return when (cleaned) {
-        "mpeg", "mp3" -> "mp3"
-        "mp4", "mp4a-latm", "m4a", "aac" -> "aac"
-        "alac" -> "alac"
-        "flac" -> "flac"
-        "wav", "wave", "vnd.wave" -> "wav"
-        "ogg", "vorbis" -> "ogg"
-        "opus" -> "opus"
-        "aiff", "aif" -> "aiff"
-        "ape", "monkeys-audio" -> "ape"
-        "wv", "wavpack" -> "wv"
-        "dsf" -> "dsf"
-        "dff", "dsdiff" -> "dff"
-        "wma", "x-ms-wma" -> "wma"
+    return when {
+        cleaned == "mpeg" || cleaned == "mp3" -> "mp3"
+        cleaned in setOf("mp4", "mp4a-latm", "m4a", "aac") -> "aac"
+        cleaned == "alac" -> "alac"
+        cleaned == "flac" -> "flac"
+        cleaned in setOf("wav", "wave", "vnd.wave") -> "wav"
+        cleaned in setOf("ogg", "vorbis") -> "ogg"
+        cleaned == "opus" -> "opus"
+        cleaned in setOf("aiff", "aif") -> "aiff"
+        cleaned in setOf("ape", "monkeys-audio", "monkeysaudio") -> "ape"
+        cleaned in setOf("wv", "wavpack") -> "wv"
+        cleaned == "dsf" -> "dsf"
+        cleaned in setOf("dff", "dsdiff") -> "dff"
+        cleaned.startsWith("dsd") -> "dsd"
+        cleaned.startsWith("pcm_") -> "pcm"
+        cleaned in setOf("wma", "x-ms-wma") -> "wma"
         else -> cleaned
     }
 }
+
+private val AUDIOPHILE_EXTENSIONS: Set<String> = setOf("ape", "wv", "aif", "aiff", "dsf", "dff")
 
 /** Infers [AudioQuality] tiers from probed stream parameters, aligned with upstream `MetadataExtractor`. */
 fun inferAvailableQualities(
@@ -217,7 +222,7 @@ suspend fun probeAudioDocument(
     }
 
     val ext = displayName.substringAfterLast('.', "").lowercase(Locale.US)
-    val resolvedCodec = (ext.takeIf { it.isNotEmpty() } ?: mimeType ?: retrieverMime)
+    var resolvedCodec = (ext.takeIf { it.isNotEmpty() } ?: mimeType ?: retrieverMime)
         ?.let(::normalizeCodec)
         ?.takeIf { it.isNotEmpty() }
 
@@ -226,6 +231,60 @@ suspend fun probeAudioDocument(
         if (flacInfo != null) {
             if (sampleRate == null) sampleRate = flacInfo.sampleRateHz
             if (bitDepth == null) bitDepth = flacInfo.bitDepth
+        }
+    }
+
+    var embeddedLyrics = runCatching { readEmbeddedLyrics(context, rawTitle.orEmpty(), uri) }.getOrNull()
+
+    val needsFfmpegProbe = SonoraAudioBridge.isAvailable && (
+        ext in AUDIOPHILE_EXTENSIONS ||
+            rawTitle == null ||
+            durationSec <= 0.0 ||
+            sampleRate == null ||
+            bitDepth == null ||
+            embeddedArtBytes == null ||
+            embeddedLyrics == null
+        )
+    if (needsFfmpegProbe) {
+        val ff = SonoraAudioBridge.probeMetadata(context, uri, displayName)
+        if (ff != null) {
+            if (rawTitle == null) rawTitle = ff.title?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawArtist == null) rawArtist = ff.artist?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawAlbum == null) rawAlbum = ff.album?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawAlbumArtist == null) rawAlbumArtist = ff.albumArtist?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawGenre == null) rawGenre = ff.genre?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawDate == null) rawDate = ff.date?.trim()?.takeIf { it.isNotEmpty() }
+            if (trackNumber == null && ff.trackNumber > 0) trackNumber = ff.trackNumber
+            if (discNumber == null && ff.discNumber > 0) discNumber = ff.discNumber
+            if (ff.durationSeconds > 0.0 && (durationSec <= 0.0 || ext in AUDIOPHILE_EXTENSIONS)) {
+                durationSec = ff.durationSeconds
+            }
+            if (ff.sampleRate > 0 && (sampleRate == null || ext in AUDIOPHILE_EXTENSIONS)) {
+                sampleRate = ff.sampleRate
+            }
+            if (ff.bitDepth > 0 && (bitDepth == null || ext in AUDIOPHILE_EXTENSIONS)) {
+                bitDepth = ff.bitDepth
+            }
+            if (ff.bitrateKbps > 0 && (bitrateKbps == null || ext in AUDIOPHILE_EXTENSIONS)) {
+                bitrateKbps = ff.bitrateKbps
+            }
+            val ffCodec = ff.codecName?.let(::normalizeCodec)?.takeIf { it.isNotEmpty() }
+            if (ffCodec != null) {
+                resolvedCodec = if (ext in setOf("aif", "aiff") && ffCodec == "pcm") {
+                    "aiff"
+                } else {
+                    ffCodec
+                }
+            }
+            if (embeddedArtBytes == null || embeddedArtBytes.isEmpty()) {
+                val art = ff.artworkData
+                if (art != null && art.isNotEmpty()) {
+                    embeddedArtBytes = art
+                }
+            }
+            if (embeddedLyrics.isNullOrBlank()) {
+                embeddedLyrics = ff.lyrics?.trim()?.takeIf { it.isNotEmpty() }
+            }
         }
     }
 
@@ -242,7 +301,9 @@ suspend fun probeAudioDocument(
         null
     }
 
-    val embeddedLyrics = runCatching { readEmbeddedLyrics(context, title, uri) }.getOrNull()
+    if (embeddedLyrics.isNullOrBlank()) {
+        embeddedLyrics = runCatching { readEmbeddedLyrics(context, title, uri) }.getOrNull()
+    }
 
     ProbedAudioFile(
         fileUri = uri.toString(),

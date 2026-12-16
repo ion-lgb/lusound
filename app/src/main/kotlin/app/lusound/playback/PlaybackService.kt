@@ -69,7 +69,7 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableFloatOutput(true)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .setAudioProcessors(arrayOf(hub.eqProcessor, hub.spectrumProcessor))
                 .build()
@@ -77,7 +77,7 @@ class PlaybackService : MediaSessionService() {
 
         val mediaDataSourceFactory = hub.buildCachedMediaDataSourceFactory(this)
         val player = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory, SonoraExtractorsFactory(this)))
             .build()
             .apply {
                 setAudioAttributes(
