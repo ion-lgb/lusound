@@ -52,6 +52,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation("com.github.houbb:opencc4j:1.14.0")
+    implementation("io.github.dokar3:quickjs-kt-android:1.1.3")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.7.1")
@@ -77,6 +78,7 @@ dependencies {
     // real SQLite so that schema changes are verifiable without a device. Its bundled SQLite is
     // newer than any Android release, so the instrumented DatabaseMigrationTest stays authoritative.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("io.github.dokar3:quickjs-kt-jvm:1.1.3")
     testImplementation("org.xerial:sqlite-jdbc:3.53.4.0")
     // Lets protocol clients be exercised against a real HTTP stack without a device or a server.
     testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")

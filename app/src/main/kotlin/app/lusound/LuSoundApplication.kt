@@ -7,9 +7,11 @@ import app.lusound.data.SonoraDatabase
 import app.lusound.data.SonoraStore
 import app.lusound.data.openSonoraDatabase
 import app.lusound.data.runLegacyUpgradeIfNeeded
+import app.lusound.plugins.PluginManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,11 +33,19 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }
+    val pluginManager: PluginManager by lazy {
+        PluginManager(
+            store = store,
+            pluginsDirectory = File(filesDir, "plugins"),
+            httpClient = http,
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
         appScope.launch {
             runLegacyUpgradeIfNeeded(this@LuSoundApplication, store)
+            pluginManager.loadAll()
         }
     }
 

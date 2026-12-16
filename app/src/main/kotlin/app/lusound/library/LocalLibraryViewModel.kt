@@ -13,6 +13,11 @@ import app.lusound.core.model.InstalledPluginRecord
 import app.lusound.core.model.PlayHistoryEntry
 import app.lusound.core.model.PlaybackCacheConfig
 import app.lusound.core.model.Playlist
+import app.lusound.core.model.PluginDiagnosticLog
+import app.lusound.core.model.PluginException
+import app.lusound.core.model.PluginRemoteUpdateOutcome
+import app.lusound.core.model.PluginUpdateAlert
+import app.lusound.core.model.SearchResultPage
 import app.lusound.core.model.SonoraThemeId
 import app.lusound.core.model.Track
 import app.lusound.core.model.WatchedFolder
@@ -30,6 +35,7 @@ import kotlinx.coroutines.launch
 class LocalLibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LuSoundApplication
     private val store = app.store
+    private val pluginManager = app.pluginManager
     private val stateStore = FolderStateStore(folderStateFile(application))
 
     private val folderOutcomeRevision = MutableStateFlow(0)
@@ -39,8 +45,16 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
     private val _scanProgress = MutableStateFlow<SafScanProgress?>(null)
     val scanProgress: StateFlow<SafScanProgress?> = _scanProgress.asStateFlow()
 
+    private val _pluginBusy = MutableStateFlow(false)
+    val pluginBusy: StateFlow<Boolean> = _pluginBusy.asStateFlow()
+
+    private val _pendingWebUpdateUrl = MutableStateFlow<String?>(null)
+    val pendingWebUpdateUrl: StateFlow<String?> = _pendingWebUpdateUrl.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
+
+    val updateAlerts: StateFlow<Map<String, PluginUpdateAlert>> = pluginManager.updateAlerts
 
     val allTracks: StateFlow<List<Track>> = store.observeTracks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
@@ -244,6 +258,96 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
     fun setCacheEnabled(enabled: Boolean) {
         viewModelScope.launch {
             store.setPlaybackCacheConfig(cacheConfig.value.copy(enabled = enabled))
+        }
+    }
+
+    fun importPluginFromUri(uri: Uri) {
+        runPluginAction("导入本地插件失败") {
+            pluginManager.installPluginFromUri(app, uri)
+        }
+    }
+
+    fun importPluginFromUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        runPluginAction("从链接导入插件失败") {
+            when (val outcome = pluginManager.installPluginFromUrl(clean)) {
+                is PluginRemoteUpdateOutcome.WebPageRequired -> {
+                    _pendingWebUpdateUrl.value = outcome.url
+                }
+                is PluginRemoteUpdateOutcome.UpdatedInPlace -> Unit
+            }
+        }
+    }
+
+    fun installSamplePlugins() {
+        runPluginAction("导入示例插件失败") {
+            pluginManager.installBundledSamplePlugins(app)
+        }
+    }
+
+    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+        runPluginAction("切换插件状态失败") {
+            pluginManager.setEnabled(pluginId, enabled)
+        }
+    }
+
+    fun setPrimaryPlugin(pluginId: String) {
+        runPluginAction("切换主音源失败") {
+            pluginManager.setPrimaryStreamSource(pluginId)
+        }
+    }
+
+    fun removePlugin(pluginId: String) {
+        runPluginAction("卸载插件失败") {
+            pluginManager.removePlugin(pluginId)
+        }
+    }
+
+    fun updatePluginInPlace(pluginId: String, url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        runPluginAction("更新插件失败") {
+            when (val outcome = pluginManager.updatePluginInPlace(pluginId, clean)) {
+                is PluginRemoteUpdateOutcome.WebPageRequired -> {
+                    _pendingWebUpdateUrl.value = outcome.url
+                }
+                is PluginRemoteUpdateOutcome.UpdatedInPlace -> Unit
+            }
+        }
+    }
+
+    fun dismissUpdateAlert(pluginId: String) {
+        pluginManager.dismissUpdateAlert(pluginId)
+    }
+
+    fun dismissPendingWebUpdate() {
+        _pendingWebUpdateUrl.value = null
+    }
+
+    suspend fun loadPluginLogs(pluginId: String): List<PluginDiagnosticLog> =
+        pluginManager.logsForPlugin(pluginId)
+
+    suspend fun searchCatalogPlugins(query: String, page: Int = 1, limit: Int = 25): List<SearchResultPage> =
+        pluginManager.searchCatalogPlugins(query, page, limit)
+
+    private fun runPluginAction(fallbackMessage: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            if (_pluginBusy.value) return@launch
+            _pluginBusy.value = true
+            try {
+                block()
+            } catch (error: PluginException) {
+                _error.value = error.message ?: fallbackMessage
+            } catch (error: IOException) {
+                _error.value = error.message ?: fallbackMessage
+            } catch (error: SecurityException) {
+                _error.value = error.message ?: "无权限读取所选插件文件"
+            } catch (error: IllegalArgumentException) {
+                _error.value = error.message ?: fallbackMessage
+            } finally {
+                _pluginBusy.value = false
+            }
         }
     }
 

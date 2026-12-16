@@ -60,6 +60,10 @@ class MainActivity : ComponentActivity() {
                 uri?.let(library::addWatchedFolder)
             }
 
+            val importPluginFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                uri?.let(library::importPluginFromUri)
+            }
+
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             DisposableEffect(lifecycle) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -102,6 +106,9 @@ class MainActivity : ComponentActivity() {
                 hasAudioPermission = hasPermission,
                 onRequestAudioPermission = { requestAudio.launch(audioPermission) },
                 onPickFolder = { initialUri -> importFolder.launch(initialUri) },
+                onPickPluginFile = {
+                    importPluginFile.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))
+                },
             )
         }
     }

@@ -124,6 +124,7 @@ fun LuSoundApp(
     hasAudioPermission: Boolean,
     onRequestAudioPermission: () -> Unit,
     onPickFolder: (Uri?) -> Unit,
+    onPickPluginFile: () -> Unit,
 ) {
     val themeId by library.themeId.collectAsStateWithLifecycle()
     val darkTheme = when (themeId) {
@@ -149,6 +150,9 @@ fun LuSoundApp(
             val managedFolders by library.managedFolders.collectAsStateWithLifecycle()
             val history by library.playHistory.collectAsStateWithLifecycle()
             val plugins by library.plugins.collectAsStateWithLifecycle()
+            val updateAlerts by library.updateAlerts.collectAsStateWithLifecycle()
+            val pluginBusy by library.pluginBusy.collectAsStateWithLifecycle()
+            val pendingWebUpdateUrl by library.pendingWebUpdateUrl.collectAsStateWithLifecycle()
             val cacheConfig by library.cacheConfig.collectAsStateWithLifecycle()
             val scanning by library.scanning.collectAsStateWithLifecycle()
             val scanProgress by library.scanProgress.collectAsStateWithLifecycle()
@@ -278,24 +282,44 @@ fun LuSoundApp(
                                     onDeletePlaylist = library::deletePlaylist,
                                 )
 
-                                RootDestination.SETTINGS.key -> SettingsScreen(
-                                    navScroll = navScroll,
-                                    managedFolders = managedFolders,
-                                    pluginCount = plugins.size,
-                                    showPluginCenter = showPluginCenter,
-                                    onTogglePluginCenter = { showPluginCenter = it },
-                                    hasAudioPermission = hasAudioPermission,
-                                    onRequestAudioPermission = onRequestAudioPermission,
-                                    onScanMediaStore = library::scanMediaStore,
-                                    onAddFolder = { onPickFolder(null) },
-                                    onRescanFolder = library::rescanFolder,
-                                    onRescanAllFolders = library::rescanAllFolders,
-                                    onRemoveFolder = library::removeWatchedFolder,
-                                    themeId = themeId,
-                                    onSelectTheme = library::setTheme,
-                                    cacheConfig = cacheConfig,
-                                    onToggleCache = library::setCacheEnabled,
-                                )
+                                RootDestination.SETTINGS.key -> if (showPluginCenter) {
+                                    PluginCenterScreen(
+                                        navScroll = navScroll,
+                                        plugins = plugins,
+                                        updateAlerts = updateAlerts,
+                                        busy = pluginBusy,
+                                        pendingWebUpdateUrl = pendingWebUpdateUrl,
+                                        onBack = { showPluginCenter = false },
+                                        onPickLocalScript = onPickPluginFile,
+                                        onImportUrl = library::importPluginFromUrl,
+                                        onImportSamples = library::installSamplePlugins,
+                                        onSetEnabled = library::setPluginEnabled,
+                                        onSetPrimary = library::setPrimaryPlugin,
+                                        onRemove = library::removePlugin,
+                                        onUpdatePluginInPlace = library::updatePluginInPlace,
+                                        onDismissUpdateAlert = library::dismissUpdateAlert,
+                                        onDismissPendingWebUpdate = library::dismissPendingWebUpdate,
+                                        onLoadLogs = library::loadPluginLogs,
+                                    )
+                                } else {
+                                    SettingsScreen(
+                                        navScroll = navScroll,
+                                        managedFolders = managedFolders,
+                                        pluginCount = plugins.size,
+                                        onOpenPluginCenter = { showPluginCenter = true },
+                                        hasAudioPermission = hasAudioPermission,
+                                        onRequestAudioPermission = onRequestAudioPermission,
+                                        onScanMediaStore = library::scanMediaStore,
+                                        onAddFolder = { onPickFolder(null) },
+                                        onRescanFolder = library::rescanFolder,
+                                        onRescanAllFolders = library::rescanAllFolders,
+                                        onRemoveFolder = library::removeWatchedFolder,
+                                        themeId = themeId,
+                                        onSelectTheme = library::setTheme,
+                                        cacheConfig = cacheConfig,
+                                        onToggleCache = library::setCacheEnabled,
+                                    )
+                                }
                             }
                         }
                     }
@@ -312,7 +336,9 @@ fun LuSoundApp(
                         onSelect = { next ->
                             focus.clearFocus()
                             showSearch = false
-                            if (next != RootDestination.SETTINGS) showPluginCenter = false
+                            if (next != RootDestination.SETTINGS || destination == RootDestination.SETTINGS) {
+                                showPluginCenter = false
+                            }
                             destination = next
                             navScroll.expand()
                         },
@@ -819,8 +845,7 @@ private fun SettingsScreen(
     navScroll: FloatingTabBarScrollConnection,
     managedFolders: List<ManagedFolder>,
     pluginCount: Int,
-    showPluginCenter: Boolean,
-    onTogglePluginCenter: (Boolean) -> Unit,
+    onOpenPluginCenter: () -> Unit,
     hasAudioPermission: Boolean,
     onRequestAudioPermission: () -> Unit,
     onScanMediaStore: () -> Unit,
@@ -843,7 +868,7 @@ private fun SettingsScreen(
     ) {
         item {
             Spacer(Modifier.height(12.dp))
-            Text(if (showPluginCenter) "插件中心" else "设置", style = MaterialTheme.typography.headlineLarge)
+            Text("设置", style = MaterialTheme.typography.headlineLarge)
         }
         item {
             ConvxSettingsHeader("音源与插件")
@@ -853,7 +878,7 @@ private fun SettingsScreen(
                     title = "插件中心（已安装 $pluginCount 个）",
                     tag = "settings_plugin_center",
                     enabled = true,
-                    action = { onTogglePluginCenter(!showPluginCenter) },
+                    action = onOpenPluginCenter,
                 )
             }
         }
