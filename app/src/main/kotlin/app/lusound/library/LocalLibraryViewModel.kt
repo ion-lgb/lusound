@@ -13,6 +13,7 @@ import app.lusound.core.model.AudioQuality
 import app.lusound.core.model.EqualizerPreset
 import app.lusound.core.model.EqualizerState
 import app.lusound.core.model.InstalledPluginRecord
+import app.lusound.core.model.LyricDocument
 import app.lusound.core.model.PlayHistoryEntry
 import app.lusound.core.model.PlaybackCacheConfig
 import app.lusound.core.model.Playlist
@@ -742,6 +743,12 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
 
     suspend fun searchCatalogPlugins(query: String, page: Int = 1, limit: Int = 25): List<SearchResultPage> =
         pluginManager.searchCatalogPlugins(query, page, limit)
+
+    suspend fun loadLyrics(track: Track): LyricDocument =
+        app.lyricsCoordinator.loadLyrics(track)
+
+    fun findTrackById(trackId: String): Track? =
+        playbackHub.lookupTrackSync(trackId) ?: allTracks.value.firstOrNull { it.id == trackId }
 
     private fun runPluginAction(fallbackMessage: String, block: suspend () -> Unit) {
         viewModelScope.launch {

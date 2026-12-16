@@ -3,11 +3,14 @@ package app.lusound.ui
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -154,6 +157,7 @@ fun LuSoundApp(
             var destination by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
             var showSearch by rememberSaveable { mutableStateOf(false) }
             var showPluginCenter by rememberSaveable { mutableStateOf(false) }
+            var showFullPlayer by rememberSaveable { mutableStateOf(false) }
             var selectedCategoryKey by rememberSaveable { mutableStateOf<String?>(null) }
             var selectedGroup by rememberSaveable { mutableStateOf<String?>(null) }
             var selectedPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -161,6 +165,7 @@ fun LuSoundApp(
             var newPlaylistName by remember { mutableStateOf("") }
 
             val tracks by library.visibleTracks.collectAsStateWithLifecycle()
+            val allTracks by library.allTracks.collectAsStateWithLifecycle()
             val favoriteTracks by library.favoriteTracks.collectAsStateWithLifecycle()
             val playlists by library.playlists.collectAsStateWithLifecycle()
             val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
@@ -278,7 +283,8 @@ fun LuSoundApp(
             }
 
             BackHandler(
-                showSearch ||
+                showFullPlayer ||
+                    showSearch ||
                     showPluginCenter ||
                     selectedPlaylistId != null ||
                     selectedGroup != null ||
@@ -286,6 +292,7 @@ fun LuSoundApp(
                     (destination == RootDestination.HOME && selectedRemotePlaylist != null),
             ) {
                 when {
+                    showFullPlayer -> showFullPlayer = false
                     showSearch -> showSearch = false
                     destination == RootDestination.HOME && selectedRemotePlaylist != null -> library.closeRemotePlaylist()
                     selectedPlaylistId != null -> selectedPlaylistId = null
@@ -481,6 +488,7 @@ fun LuSoundApp(
                                     snapshot = miniState,
                                     resolvedQuality = resolvedQuality,
                                     spectrumBands = spectrumBands,
+                                    onExpand = { showFullPlayer = true },
                                     onTogglePlay = {
                                         controller?.let {
                                             if (it.isPlaying) it.pause() else it.play()
@@ -493,6 +501,50 @@ fun LuSoundApp(
                             null
                         },
                     )
+                }
+
+                AnimatedVisibility(
+                    visible = showFullPlayer && controller != null && miniState.mediaId != null,
+                    enter = slideInVertically(tween(280)) { it / 2 } + fadeIn(tween(220)),
+                    exit = slideOutVertically(tween(240)) { it / 2 } + fadeOut(tween(180)),
+                ) {
+                    val activeController = controller
+                    if (activeController != null) {
+                        val activeTrack = miniState.mediaId?.let { id ->
+                            allTracks.firstOrNull { it.id == id } ?: library.findTrackById(id)
+                        }
+                        FullPlayerScreen(
+                            controller = activeController,
+                            currentTrack = activeTrack,
+                            qualityPreference = qualityPreference,
+                            resolvedStream = miniState.mediaId?.let { resolvedStreams[it] },
+                            equalizerState = equalizerState,
+                            spectrumBands = spectrumBands,
+                            onCollapse = { showFullPlayer = false },
+                            onToggleFavorite = library::toggleFavorite,
+                            onLoadLyrics = library::loadLyrics,
+                            onSelectQuality = { track, targetQuality, posMs, wasPlaying ->
+                                library.switchTrackQuality(track, targetQuality, posMs, wasPlaying) { _, resumeMs, playAfter ->
+                                    val idx = activeController.currentMediaItemIndex
+                                    if (idx in 0 until activeController.mediaItemCount) {
+                                        val nextItem = toMediaItem(
+                                            track,
+                                            qualityPreference.copy(preferredQuality = targetQuality),
+                                        )
+                                        activeController.replaceMediaItem(idx, nextItem)
+                                        activeController.seekTo(idx, resumeMs)
+                                        activeController.prepare()
+                                        if (playAfter) activeController.play() else activeController.pause()
+                                    }
+                                }
+                            },
+                            onToggleQualityFallback = library::setAllowQualityFallback,
+                            onToggleEqualizer = library::setEqualizerEnabled,
+                            onSelectEqualizerPreset = library::applyEqualizerPreset,
+                            onChangeEqualizerBand = library::setEqualizerBandGain,
+                            onChangeEqualizerPreamp = library::setEqualizerPreamp,
+                        )
+                    }
                 }
 
                 SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding())
@@ -542,12 +594,14 @@ private fun CompactMiniPlayer(
     snapshot: MiniPlayerSnapshot,
     resolvedQuality: AudioQuality?,
     spectrumBands: List<Float>,
+    onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onExpand)
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("mini_player"),
         verticalAlignment = Alignment.CenterVertically,
