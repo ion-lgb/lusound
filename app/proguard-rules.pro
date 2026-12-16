@@ -8,3 +8,8 @@
 -keep,allowobfuscation class com.github.houbb.opencc4j.support.data.impl.TSCharData { public <init>(); }
 -keep,allowobfuscation class com.github.houbb.opencc4j.support.data.impl.STPhraseData { public <init>(); }
 -keep,allowobfuscation class com.github.houbb.opencc4j.support.data.impl.TSPhraseData { public <init>(); }
+
+# Native FFmpeg JNI data holders accessed via GetFieldID / NewObject / external methods.
+-keep class app.lusound.audio.NativeStreamInfo { *; }
+-keep class app.lusound.audio.NativeProbedMetadata { *; }
+-keep class app.lusound.audio.SonoraAudioBridge { *; }

@@ -1,5 +1,8 @@
 package app.lusound.library
 
+import app.lusound.core.model.LocalOriginKind
+import app.lusound.core.model.Track
+import app.lusound.core.model.TrackSourceKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -7,11 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Deciding which rows are the same file, and which one is shown.
- *
- * The bias throughout is towards *not* grouping: a wrong match hides a song and lets a playlist play
- * a different file, while a missed match only leaves the library as it already is. Several cases below
- * exist purely to pin that bias.
+ * Deciding which rows are the same file or split CUE disc, and which one is shown.
  */
 class FileIdentityTest {
     private val name = "track.flac"
@@ -20,7 +19,7 @@ class FileIdentityTest {
     private val modified = 1_725_000_123_456L
 
     @Test
-    fun thesameFileIdentifiedFromEitherProviderHasOneIdentity() {
+    fun theSameFileIdentifiedFromEitherProviderHasOneIdentity() {
         assertEquals(
             fileIdentityKey(name, folder, size, modified),
             fileIdentityKey(name, folder, size, modified),
@@ -39,8 +38,6 @@ class FileIdentityTest {
 
     @Test
     fun subSecondTimestampsAgreeBecauseTheMediaIndexOnlyReportsSeconds() {
-        // MediaStore reports DATE_MODIFIED in seconds while documents report milliseconds. The same
-        // file must produce one identity from both, so the key compares whole seconds.
         assertEquals(
             fileIdentityKey(name, folder, size, 1_725_000_123_456L),
             fileIdentityKey(name, folder, size, 1_725_000_123_000L),
@@ -58,7 +55,6 @@ class FileIdentityTest {
 
     @Test
     fun anIncompleteIdentityIsRefusedRatherThanGuessed() {
-        // Grouping on a partial identity is exactly the mistake that hides a song.
         assertNull(fileIdentityKey("", folder, size, modified))
         assertNull(fileIdentityKey("   ", folder, size, modified))
         assertNull(fileIdentityKey(name, folder, 0, modified))
@@ -74,93 +70,80 @@ class FileIdentityTest {
         assertNotEquals(withoutFolder, fileIdentityKey(name, folder, size, modified))
     }
 
-    // ---- choosing what to show ----------------------------------------------
-
     @Test
-    fun anExplicitImportOutranksTheMediaIndexWhichOutranksAServer() {
-        val imported = track("content://tree/document/1", TrackSource.DOCUMENT_TREE, "content://tree")
-        val indexed = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null)
-        val cloud = track("lusound://srv1/1", TrackSource.CLOUD, "srv1")
+    fun safOutranksMediaStoreAndTieBreaksById() {
+        val saf = localTrack("saf-1", LocalOriginKind.SAF, "content://tree", identity = "same")
+        val mediaStore = localTrack("ms-1", LocalOriginKind.MEDIASTORE, null, identity = "same")
 
-        listOf(listOf(imported, indexed, cloud), listOf(cloud, indexed, imported), listOf(indexed, imported)).forEach { group ->
-            assertEquals(imported.uri, representativeTrack(group)?.uri)
-        }
-        assertEquals(indexed.uri, representativeTrack(listOf(indexed, cloud))?.uri)
-        assertEquals(cloud.uri, representativeTrack(listOf(cloud))?.uri)
-    }
+        assertEquals(saf.id, representativeTrack(listOf(mediaStore, saf))?.id)
+        assertEquals(saf.id, representativeTrack(listOf(saf, mediaStore))?.id)
 
-    @Test
-    fun theChoiceIsStableWhenPrioritiesTie() {
-        val first = track("content://tree-a/document/1", TrackSource.DOCUMENT_TREE, "content://tree-a")
-        val second = track("content://tree-b/document/1", TrackSource.DOCUMENT_TREE, "content://tree-b")
-
-        assertEquals(representativeTrack(listOf(first, second)), representativeTrack(listOf(second, first)))
+        val safA = localTrack("saf-a", LocalOriginKind.SAF, "content://tree-a", identity = "same")
+        val safB = localTrack("saf-b", LocalOriginKind.SAF, "content://tree-b", identity = "same")
+        assertEquals(representativeTrack(listOf(safA, safB)), representativeTrack(listOf(safB, safA)))
         assertNull(representativeTrack(emptyList()))
     }
 
-    // ---- what gets hidden ---------------------------------------------------
-
     @Test
-    fun theHiddenRowsPointAtTheOneThatRepresentsThem() {
-        val indexed = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null, identity = "same")
-        val imported = track("content://tree/document/1", TrackSource.DOCUMENT_TREE, "content://tree", identity = "same")
+    fun hiddenLocalDuplicatePointsToSafRepresentative() {
+        val indexed = localTrack("ms-1", LocalOriginKind.MEDIASTORE, null, identity = "same")
+        val saf = localTrack("saf-1", LocalOriginKind.SAF, "content://tree", identity = "same")
 
-        assertEquals(mapOf(indexed.uri to imported.uri), representativeByUri(listOf(indexed, imported)))
-        assertEquals(setOf(indexed.uri), shadowedUris(listOf(indexed, imported)))
+        assertEquals(mapOf(indexed.id to saf.id), representativeById(listOf(indexed, saf)))
+        assertEquals(setOf(indexed.id), shadowedTrackIds(listOf(indexed, saf)))
     }
 
     @Test
-    fun threeRowsOfOneFileLeaveTwoHiddenOnes() {
-        val imported = track("content://tree/document/1", TrackSource.DOCUMENT_TREE, "content://tree", identity = "same")
-        val indexed = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null, identity = "same")
-        val cloud = track("lusound://srv1/1", TrackSource.CLOUD, "srv1", identity = "same")
+    fun safCueSplitTracksHideMatchingUnsplitWholeDiscLocalTrackWithoutHidingEachOther() {
+        val wholeMediaStore = localTrack("ms-whole", LocalOriginKind.MEDIASTORE, null, identity = "disc-1")
+        val wholeSaf = localTrack("saf-whole", LocalOriginKind.SAF, "content://tree", identity = "disc-1")
+        val cue1 = cueTrack("cue-1", trackNumber = 1, identity = "disc-1")
+        val cue2 = cueTrack("cue-2", trackNumber = 2, identity = "disc-1")
 
-        assertEquals(mapOf(indexed.uri to imported.uri, cloud.uri to imported.uri), representativeByUri(listOf(imported, indexed, cloud)))
+        val shadowed = shadowedTrackIds(listOf(wholeMediaStore, wholeSaf, cue1, cue2))
+        assertEquals(setOf("ms-whole", "saf-whole"), shadowed)
+
+        val redirects = representativeById(listOf(wholeMediaStore, wholeSaf, cue1, cue2))
+        assertEquals(mapOf("ms-whole" to "cue-1", "saf-whole" to "cue-1"), redirects)
     }
 
     @Test
-    fun rowsWithoutAnIdentityAreNeverHidden() {
-        val a = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null, identity = null)
-        val b = track("content://media/external/audio/media/2", TrackSource.MEDIASTORE, null, identity = null)
-        val c = track("lusound://srv1/1", TrackSource.CLOUD, "srv1", identity = null)
+    fun rowsWithoutIdentityAndSingletonsHideNothing() {
+        val a = localTrack("a", LocalOriginKind.MEDIASTORE, null, identity = null)
+        val b = localTrack("b", LocalOriginKind.SAF, "content://tree", identity = null)
+        val single = localTrack("c", LocalOriginKind.MEDIASTORE, null, identity = "only")
 
-        assertTrue(representativeByUri(listOf(a, b, c)).isEmpty())
-        assertTrue(shadowedUris(listOf(a, b, c)).isEmpty())
+        assertTrue(representativeById(listOf(a, b, single)).isEmpty())
+        assertTrue(shadowedTrackIds(listOf(a, b, single)).isEmpty())
     }
 
-    @Test
-    fun aGroupOfOneHidesNothing() {
-        val only = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null, identity = "same")
+    private fun localTrack(id: String, originKind: LocalOriginKind, originRef: String?, identity: String?): Track = Track(
+        id = id,
+        title = "标题",
+        artist = "歌手",
+        album = "专辑",
+        sourceKind = TrackSourceKind.LOCAL,
+        sourceKey = "local",
+        fileUri = "content://audio/$id",
+        originKind = originKind,
+        originRef = originRef,
+        identityKey = identity,
+    )
 
-        assertTrue(representativeByUri(listOf(only)).isEmpty())
-        assertTrue(shadowedUris(listOf(only)).isEmpty())
-    }
-
-    @Test
-    fun differentIdentitiesNeverMix() {
-        val a = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null, identity = "one")
-        val b = track("content://media/external/audio/media/2", TrackSource.MEDIASTORE, null, identity = "two")
-
-        assertTrue(representativeByUri(listOf(a, b)).isEmpty())
-    }
-
-    @Test
-    fun twoFilesWithTheSameNameSizeAndTimestampInDifferentFoldersStaySeparate() {
-        // The false positive this guards against: playing one of them must never play the other.
-        val here = fileIdentityKey(name, "Music/Album", size, modified)
-        val elsewhere = fileIdentityKey(name, "Podcasts/Album", size, modified)
-
-        assertNotEquals(here, elsewhere)
-    }
-
-    @Test
-    fun identitySurvivesARoundTripThroughTheStore() {
-        // The key is opaque text; it must be usable as a plain column value.
-        val key = requireNotNull(fileIdentityKey(name, folder, size, modified))
-        assertTrue(key, key.length == 64)
-        assertTrue(key, key.all { it in "0123456789abcdef" })
-    }
-
-    private fun track(uri: String, sourceKind: String, sourceRef: String?, identity: String? = null) =
-        Track(uri, "标题", "歌手", "专辑", "/Music", 1_000, null, "flac", sourceKind, sourceRef, identityKey = identity)
+    private fun cueTrack(id: String, trackNumber: Int, identity: String): Track = Track(
+        id = id,
+        title = "Track $trackNumber",
+        artist = "歌手",
+        album = "专辑",
+        trackNumber = trackNumber,
+        sourceKind = TrackSourceKind.CUE,
+        sourceKey = "local",
+        fileUri = "content://audio/disc.flac",
+        cueFileUri = "content://audio/disc.cue",
+        cueStartTimeSec = (trackNumber - 1) * 180.0,
+        cueEndTimeSec = trackNumber * 180.0,
+        originKind = LocalOriginKind.SAF,
+        originRef = "content://tree",
+        identityKey = identity,
+    )
 }

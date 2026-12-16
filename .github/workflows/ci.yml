@@ -55,8 +55,8 @@ jobs:
           echo "sdkmanager: ${sdkmanager_bin:-not found}"
           if [ -n "$sdkmanager_bin" ]; then
             yes | "$sdkmanager_bin" --sdk_root="$sdk_root" --licenses > /dev/null 2>&1 || true
-            "$sdkmanager_bin" --sdk_root="$sdk_root" --install "platforms;android-37.0" "build-tools;36.0.0" \
-              || "$sdkmanager_bin" --sdk_root="$sdk_root" --install "platforms;android-37" "build-tools;36.0.0" \
+            "$sdkmanager_bin" --sdk_root="$sdk_root" --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.3.13750724" "cmake;3.31.6" \
+              || "$sdkmanager_bin" --sdk_root="$sdk_root" --install "platforms;android-37" "build-tools;36.0.0" "ndk;27.3.13750724" "cmake;3.31.6" \
               || echo "::warning::sdkmanager could not install the pinned packages"
           else
             echo "::warning::sdkmanager is unavailable; relying on the packages already in the image"

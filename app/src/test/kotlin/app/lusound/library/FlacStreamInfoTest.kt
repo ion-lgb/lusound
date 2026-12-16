@@ -3,9 +3,6 @@ package app.lusound.library
 import androidx.media3.common.DataReader
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.ExtractorInput
-import app.lusound.ncm.decryptNcmBytes
-import app.lusound.ncm.ncmFlacStreamInfo
-import app.lusound.ncm.payloadMatchesDeclaredFormat
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -80,20 +77,15 @@ class FlacStreamInfoTest {
     }
 
     @Test
-    fun readsNcmDecryptedFlacPrefixInMemoryAndLeavesMp3Unknown() {
-        val keyStream = ByteArray(256) { ((it * 37 + 13) and 0xFF).toByte() }
+    fun readsFlacStreamInfoFromInMemoryBytePrefix() {
         val plainFlac = flacStream(sampleRate = 96_000, channels = 2, bitsPerSample = 24)
-        val encryptedFlac = decryptNcmBytes(plainFlac, 0, keyStream)
-        val decrypted = decryptNcmBytes(encryptedFlac, 0, keyStream)
-
-        assertEquals(true, payloadMatchesDeclaredFormat("flac", decrypted))
-        val info = ncmFlacStreamInfo("flac", decrypted)
+        val info = readFlacStreamInfo(plainFlac)
         assertEquals(96_000, info?.sampleRateHz)
         assertEquals(24, info?.bitDepth)
 
         val mp3Header = "ID3\u0004\u0000\u0000\u0000\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
-        assertNull(ncmFlacStreamInfo("mp3", mp3Header))
-        assertNull(ncmFlacStreamInfo("flac", decrypted.copyOf(10)))
+        assertNull(readFlacStreamInfo(mp3Header))
+        assertNull(readFlacStreamInfo(plainFlac.copyOf(10)))
     }
 
     /** Wraps the array in an [ExtractorInput] without pulling in an Android data source. */

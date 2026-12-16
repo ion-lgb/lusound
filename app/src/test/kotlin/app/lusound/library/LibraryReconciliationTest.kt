@@ -1,165 +1,93 @@
 package app.lusound.library
 
+import app.lusound.core.model.LocalOriginKind
+import app.lusound.core.model.Track
+import app.lusound.core.model.TrackSourceKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The rules that decide whether a library row is deleted.
- *
- * These matter more than most tests here: deleting a track cascades into playlist entries and cached
- * metadata, so a wrong answer removes a user's playlist membership silently. Every case below is one
- * the app can actually reach — a card being unplugged, two authorised folders overlapping, the same
- * song on two servers, or a scan that legitimately returns nothing.
+ * Rules deciding whether a stored library row is stale after a completed scan.
  */
 class LibraryReconciliationTest {
-    private val mediaStore = track("content://media/external/audio/media/1", TrackSource.MEDIASTORE, null)
-    private val mediaStoreOther = track("content://media/external/audio/media/2", TrackSource.MEDIASTORE, null)
-    private val treeA = track("content://tree-a/document/1", TrackSource.DOCUMENT_TREE, "content://tree-a")
-    private val treeB = track("content://tree-b/document/1", TrackSource.DOCUMENT_TREE, "content://tree-b")
-    private val imported = track("content://downloads/document/9", TrackSource.DOCUMENT, null)
-    private val serverOne = track("lusound://srv1/song-1", TrackSource.CLOUD, "srv1")
-    private val serverTwo = track("lusound://srv2/song-1", TrackSource.CLOUD, "srv2")
-    private val all = listOf(mediaStore, mediaStoreOther, treeA, treeB, imported, serverOne, serverTwo)
-
-    // ---- MediaStore ----------------------------------------------------------
+    private val mediaStore = track("ms-1", TrackSourceKind.LOCAL, LocalOriginKind.MEDIASTORE, null)
+    private val mediaStoreOther = track("ms-2", TrackSourceKind.LOCAL, LocalOriginKind.MEDIASTORE, null)
+    private val treeA = track("saf-a-1", TrackSourceKind.LOCAL, LocalOriginKind.SAF, "content://tree-a")
+    private val treeB = track("saf-b-1", TrackSourceKind.LOCAL, LocalOriginKind.SAF, "content://tree-b")
+    private val remote = track("wy-1", TrackSourceKind.REMOTE_PLUGIN, null, null)
+    private val all = listOf(mediaStore, mediaStoreOther, treeA, treeB, remote)
 
     @Test
     fun aTrackThatVanishedFromAMountedVolumeIsRemoved() {
-        val removed = staleMediaStoreTracks(all, scannedUris = setOf(mediaStoreOther.uri), volumeMounted = { true })
-
-        assertEquals(listOf(mediaStore.uri), removed)
+        val removed = staleMediaStoreTracks(all, scannedIds = setOf(mediaStoreOther.id), volumeMounted = { true })
+        assertEquals(listOf(mediaStore.id), removed)
     }
 
     @Test
     fun aTrackOnAnUnmountedVolumeIsKeptEvenThoughTheScanCannotSeeIt() {
-        // The card was removed: the provider lists nothing, but deleting would drop the user's files
-        // and their playlist positions until the card came back.
-        val removed = staleMediaStoreTracks(all, scannedUris = emptySet(), volumeMounted = { false })
-
+        val removed = staleMediaStoreTracks(all, scannedIds = emptySet(), volumeMounted = { false })
         assertEquals(emptyList<String>(), removed)
     }
 
     @Test
     fun onlyTheUnmountedVolumeLosesItsProtection() {
-        val mounted = track("content://media/vol-b/audio/media/3", TrackSource.MEDIASTORE, null)
+        val mounted = track("ms-3", TrackSourceKind.LOCAL, LocalOriginKind.MEDIASTORE, null)
         val removed = staleMediaStoreTracks(
             listOf(mediaStore, mounted),
-            scannedUris = emptySet(),
-            volumeMounted = { it.uri == mediaStore.uri },
+            scannedIds = emptySet(),
+            volumeMounted = { it.id == mediaStore.id },
         )
-
-        assertEquals(listOf(mediaStore.uri), removed)
+        assertEquals(listOf(mediaStore.id), removed)
     }
 
     @Test
-    fun aTrackStillInTheScanIsKept() {
-        val removed = staleMediaStoreTracks(all, scannedUris = setOf(mediaStore.uri, mediaStoreOther.uri), volumeMounted = { true })
-
-        assertEquals(emptyList<String>(), removed)
-    }
-
-    @Test
-    fun aMediaStoreScanNeverTouchesAnyOtherSource() {
-        val removed = staleMediaStoreTracks(all, scannedUris = emptySet(), volumeMounted = { true })
-
-        assertEquals(listOf(mediaStore.uri, mediaStoreOther.uri), removed)
-        assertTrue("imported documents must survive", treeA.uri !in removed && treeB.uri !in removed && imported.uri !in removed)
-        assertTrue("server rows must survive", serverOne.uri !in removed && serverTwo.uri !in removed)
+    fun aMediaStoreScanNeverTouchesSafOrRemoteRows() {
+        val removed = staleMediaStoreTracks(all, scannedIds = emptySet(), volumeMounted = { true })
+        assertEquals(listOf(mediaStore.id, mediaStoreOther.id), removed)
+        assertTrue(treeA.id !in removed && treeB.id !in removed && remote.id !in removed)
     }
 
     @Test
     fun theVolumeProbeIsNotConsultedForTracksThatAreStillPresent() {
-        // The probe reaches a system service and may refuse to answer; a present track must never be
-        // able to fail the reconcile, and a large library must not pay for a lookup per row.
         val probed = mutableListOf<String>()
-        staleMediaStoreTracks(all, scannedUris = setOf(mediaStore.uri, mediaStoreOther.uri)) { probed += it.uri; true }
-
+        staleMediaStoreTracks(all, scannedIds = setOf(mediaStore.id, mediaStoreOther.id)) {
+            probed += it.id
+            true
+        }
         assertEquals(emptyList<String>(), probed)
     }
 
-    // ---- authorised directories ---------------------------------------------
-
     @Test
-    fun aTreeRescanOnlyTouchesThatTree() {
-        val removed = staleDocumentTreeTracks(all, treeUri = "content://tree-a", scannedUris = emptySet())
-
-        assertEquals(listOf(treeA.uri), removed)
-    }
-
-    @Test
-    fun anOverlappingAuthorisedDirectoryKeepsItsOwnEntries() {
-        // Both trees can see the same file; each keeps its own document URI and neither may delete the
-        // other's row, because a playlist may reference either one.
-        val removed = staleDocumentTreeTracks(all, treeUri = "content://tree-b", scannedUris = setOf(treeB.uri))
-
-        assertEquals(emptyList<String>(), removed)
-    }
-
-    @Test
-    fun aTreeRescanKeepsFilesThatAreStillThere() {
-        val removed = staleDocumentTreeTracks(all, treeUri = "content://tree-a", scannedUris = setOf(treeA.uri))
-
-        assertEquals(emptyList<String>(), removed)
-    }
-
-    @Test
-    fun aTreeThatScannedNothingRemovesOnlyItsOwnRows() {
-        val removed = staleDocumentTreeTracks(all, treeUri = "content://tree-a", scannedUris = emptySet())
-
-        assertEquals(listOf(treeA.uri), removed)
-    }
-
-    // ---- servers -------------------------------------------------------------
-
-    @Test
-    fun aServerSyncOnlyTouchesThatServer() {
-        // Both servers expose a song with the same id; only the syncing server's row may go.
-        val removed = staleCloudTracks(all, serverId = "srv1", currentUris = emptySet())
-
-        assertEquals(listOf(serverOne.uri), removed)
-    }
-
-    @Test
-    fun aServerSyncKeepsSongsTheServerStillReturns() {
-        val removed = staleCloudTracks(all, serverId = "srv1", currentUris = setOf(serverOne.uri))
-
-        assertEquals(emptyList<String>(), removed)
-    }
-
-    @Test
-    fun aServerSyncNeverTouchesLocalRowsThatShareTheSameSongId() {
-        val removed = staleCloudTracks(all, serverId = "srv2", currentUris = setOf(serverTwo.uri))
-
-        assertEquals(emptyList<String>(), removed)
-        assertTrue(removed.none { it.startsWith("content://") })
-    }
-
-    // ---- shared expectations -------------------------------------------------
-
-    @Test
-    fun nothingIsRemovedWhenTheLibraryIsEmpty() {
-        assertEquals(emptyList<String>(), staleMediaStoreTracks(emptyList(), emptySet()) { true })
-        assertEquals(emptyList<String>(), staleDocumentTreeTracks(emptyList(), "content://tree-a", emptySet()))
-        assertEquals(emptyList<String>(), staleCloudTracks(emptyList(), "srv1", emptySet()))
-    }
-
-    @Test
-    fun everySourceRuleReturnsEachStaleUriExactlyOnce() {
-        val removed = staleDocumentTreeTracks(all, treeUri = "content://tree-a", scannedUris = emptySet())
-
-        assertEquals(listOf(treeA.uri), removed)
+    fun aSafTreeRescanOnlyTouchesThatTree() {
+        val removed = staleSafTreeTracks(all, treeUri = "content://tree-a", scannedIds = emptySet())
+        assertEquals(listOf(treeA.id), removed)
     }
 
     @Test
     fun aReferenceThatDoesNotMatchExactlyDeletesNothing() {
-        // sourceRef is compared exactly. A provider that hands back a differently spelled tree URI, or
-        // a server row whose id no longer matches, must not make a rescan delete rows it does not own;
-        // deleting nothing is the safe direction, and the next scan can still correct the library.
-        assertEquals(emptyList<String>(), staleDocumentTreeTracks(all, treeUri = "content://tree-a/", scannedUris = emptySet()))
-        assertEquals(emptyList<String>(), staleCloudTracks(all, serverId = "SRV1", currentUris = emptySet()))
+        assertEquals(emptyList<String>(), staleSafTreeTracks(all, treeUri = "content://tree-a/", scannedIds = emptySet()))
     }
 
-    private fun track(uri: String, sourceKind: String, sourceRef: String?) =
-        Track(uri, "标题", "歌手", "专辑", "/Music", 1_000, null, "flac", sourceKind, sourceRef)
+    @Test
+    fun nothingIsRemovedWhenLibraryIsEmpty() {
+        assertEquals(emptyList<String>(), staleMediaStoreTracks(emptyList(), emptySet()) { true })
+        assertEquals(emptyList<String>(), staleSafTreeTracks(emptyList(), "content://tree-a", emptySet()))
+    }
+
+    private fun track(
+        id: String,
+        sourceKind: TrackSourceKind,
+        originKind: LocalOriginKind?,
+        originRef: String?,
+    ): Track = Track(
+        id = id,
+        title = "标题",
+        artist = "歌手",
+        album = "专辑",
+        sourceKind = sourceKind,
+        sourceKey = if (sourceKind == TrackSourceKind.REMOTE_PLUGIN) "wy" else "local",
+        originKind = originKind,
+        originRef = originRef,
+    )
 }

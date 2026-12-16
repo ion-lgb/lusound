@@ -10,6 +10,7 @@ package app.lusound.metadata
 
 import android.content.Context
 import android.net.Uri
+import android.text.Html
 import androidx.media3.common.C
 import androidx.media3.common.Metadata
 import androidx.media3.common.util.ParsableByteArray
@@ -28,7 +29,7 @@ import androidx.media3.extractor.metadata.id3.Id3Decoder
 import androidx.media3.extractor.metadata.id3.InternalFrame
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.mp4.BoxParser
-import app.lusound.library.Track
+import app.lusound.core.model.Track
 import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
@@ -75,10 +76,13 @@ internal fun sniffLyricsContainer(probe: ByteArray): LyricsContainer? = when {
 
 /** Reads the lyrics a local file carries in its own tags; null when it carries none. */
 internal fun readEmbeddedLyrics(context: Context, track: Track, uri: Uri): String? =
+    readEmbeddedLyrics(context, track.title, uri)
+
+internal fun readEmbeddedLyrics(context: Context, title: String, uri: Uri): String? =
     when (sniffLyricsContainer(readLyricsProbe(context, uri))) {
-        LyricsContainer.FLAC -> withExtractorInput(context, uri) { readFlacLyrics(it, track.title) }
-        LyricsContainer.ID3 -> withExtractorInput(context, uri) { readId3Lyrics(it, track.title) }
-        LyricsContainer.MP4 -> readMp4Lyrics(context, uri, track.title)
+        LyricsContainer.FLAC -> withExtractorInput(context, uri) { readFlacLyrics(it, title) }
+        LyricsContainer.ID3 -> withExtractorInput(context, uri) { readId3Lyrics(it, title) }
+        LyricsContainer.MP4 -> readMp4Lyrics(context, uri, title)
         null -> null
     }
 
@@ -345,3 +349,25 @@ private fun readInt(bytes: ByteArray, offset: Int): Int = readUnsignedInt(bytes,
 
 private fun readLong(bytes: ByteArray, offset: Int): Long =
     (readUnsignedInt(bytes, offset) shl 32) or readUnsignedInt(bytes, offset + 4)
+
+private val LYRIC_PLACEHOLDERS = setOf("暂无歌词", "纯音乐，请欣赏", "No lyrics")
+private val LRC_TIMESTAMP_PREFIX = Regex("^(\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?])+")
+
+internal fun decodeLyricHtml(raw: String): String =
+    Html.fromHtml(raw, Html.FROM_HTML_MODE_LEGACY).toString()
+
+internal fun usableLyrics(text: String?, decode: (String) -> String): String? {
+    val value = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val hasUsableLine = value.lineSequence().any { rawLine ->
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty()) return@any false
+        val body = LRC_TIMESTAMP_PREFIX.replace(trimmed, "").trim()
+        val content = if (body == trimmed && trimmed.startsWith('[') && trimmed.endsWith(']')) {
+            ""
+        } else {
+            decode(body).trim()
+        }
+        content.isNotEmpty() && content !in LYRIC_PLACEHOLDERS
+    }
+    return value.takeIf { hasUsableLine }
+}

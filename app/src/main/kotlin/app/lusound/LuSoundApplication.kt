@@ -2,24 +2,80 @@ package app.lusound
 
 import android.app.Application
 import android.content.Context
-import androidx.room.Room
-import app.lusound.cloud.*
-import app.lusound.library.LibraryDatabase
+import app.lusound.data.ArtworkCache
+import app.lusound.data.SonoraDatabase
+import app.lusound.data.SonoraStore
+import app.lusound.data.openSonoraDatabase
+import app.lusound.data.runLegacyUpgradeIfNeeded
+import app.lusound.lyrics.LyricsCoordinator
+import app.lusound.lyrics.readSafSidecarLrc
+import app.lusound.playback.PlaybackHub
+import app.lusound.plugins.LxPlatformCatalogProvider
+import app.lusound.plugins.PluginManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
-/** Application-scoped connectors shared by the UI, playback service and WorkManager. */
+/** Application-scoped connectors shared by the UI, playback service, and WorkManager. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LuSoundApplication : Application(), SingletonImageLoader.Factory {
-    val database: LibraryDatabase by lazy {
-        Room.databaseBuilder(this, LibraryDatabase::class.java, "lusound.db").addMigrations(SERVER_MIGRATION, JELLYFIN_MIGRATION, app.lusound.metadata.METADATA_MIGRATION, app.lusound.library.TRACK_SOURCE_MIGRATION, app.lusound.library.TRACK_QUALITY_MIGRATION, app.lusound.library.TRACK_IDENTITY_MIGRATION, app.lusound.metadata.METADATA_OFFSET_MIGRATION).build()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val database: SonoraDatabase by lazy { openSonoraDatabase(this) }
+    val store: SonoraStore by lazy { SonoraStore(database) }
+    val artworkCache: ArtworkCache by lazy { ArtworkCache(this) }
+    val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
     }
-    val metadata: app.lusound.metadata.MetadataRepository by lazy { app.lusound.metadata.MetadataRepository(this, database) }
-    val vault: CredentialVault by lazy { CredentialVault() }
-    val cloud: CloudRepository by lazy { CloudRepository(database, vault) }
-    val http: okhttp3.OkHttpClient by lazy {
-        baseHttpClient().newBuilder().addInterceptor(SavedServerInterceptor(serverCredentials(database.servers(), vault))).build()
+    val pluginManager: PluginManager by lazy {
+        PluginManager(
+            store = store,
+            pluginsDirectory = File(filesDir, "plugins"),
+            httpClient = http,
+        )
     }
+    val catalogProvider: LxPlatformCatalogProvider by lazy { LxPlatformCatalogProvider(http) }
+
+    val playbackHub: PlaybackHub by lazy { PlaybackHub(this, store, http, pluginManager) }
+
+    val lyricsCoordinator: LyricsCoordinator by lazy {
+        LyricsCoordinator(
+            sidecarLrcReader = { track -> readSafSidecarLrc(this, track) },
+            platformLyricFetcher = { track ->
+                pluginManager.fetchLyricFromPlugins(track)
+                    ?: catalogProvider.fetchLyric(track)
+            },
+            crossSourceLyricFetcher = { track ->
+                catalogProvider.fetchCrossPlatformFallbackLyric(track, excluding = track.sourceKey)
+            },
+        )
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        appScope.launch {
+            runLegacyUpgradeIfNeeded(this@LuSoundApplication, store)
+            pluginManager.loadAll()
+        }
+    }
+
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
-        .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }.build()
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+        .apply {
+            if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                logger(coil3.util.DebugLogger())
+            }
+        }
+        .build()
 }

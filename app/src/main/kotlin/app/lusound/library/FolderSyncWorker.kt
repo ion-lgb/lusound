@@ -12,36 +12,33 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.lusound.LuSoundApplication
-import app.lusound.metadata.scheduleMetadata
+import app.lusound.data.ArtworkCache
+import app.lusound.data.SonoraStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-private const val FOLDER_SYNC_WORK = "folder-sync"
+private const val FOLDER_SYNC_WORK = "sonora-folder-sync"
 private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 
-fun folderStateFile(context: Context): File = File(context.filesDir, "folder-scan-state.json")
+fun folderStateFile(context: Context): File = File(context.filesDir, "sonora-folder-scan-state.json")
 
 fun grantedTreeUris(context: Context): Set<String> = context.contentResolver.persistedUriPermissions
     .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
     .map { it.uri.toString() }
     .toSet()
 
-/**
- * Checks only public shared-storage music directories; never probes `Android/data` or private folders.
- */
-fun existingPublicMusicPaths(): Set<String> {
-    return try {
-        @Suppress("DEPRECATION")
-        val root = Environment.getExternalStorageDirectory() ?: return emptySet()
-        KNOWN_MUSIC_SOURCES.map { it.relativePath }
-            .filter { relative -> File(root, relative).isDirectory }
-            .toSet()
-    } catch (_: SecurityException) {
-        emptySet()
-    }
+/** Checks only public shared-storage music directories; never probes `Android/data` or private folders. */
+fun existingPublicMusicPaths(): Set<String> = try {
+    @Suppress("DEPRECATION")
+    val root = Environment.getExternalStorageDirectory() ?: return emptySet()
+    KNOWN_MUSIC_SOURCES.map { it.relativePath }
+        .filter { relative -> File(root, relative).isDirectory }
+        .toSet()
+} catch (_: SecurityException) {
+    emptySet()
 }
 
 fun presetInitialUri(preset: MusicSourcePreset): Uri =
@@ -61,19 +58,28 @@ fun treeDisplayPath(treeUri: String): String = try {
     treeUri
 }
 
-suspend fun syncDocumentTree(
+suspend fun syncSafTree(
     context: Context,
-    database: LibraryDatabase,
-    store: FolderStateStore,
+    store: SonoraStore,
+    artworkCache: ArtworkCache,
+    stateStore: FolderStateStore,
     tree: Uri,
     nowMs: Long = System.currentTimeMillis(),
-): DocumentTreeSnapshot {
+    onProgress: ((SafScanProgress) -> Unit)? = null,
+): SafTreeSnapshot {
     val key = tree.toString()
     return try {
-        val snapshot = scanDocumentTree(context, tree)
-        replaceDocumentTree(database, snapshot)
+        val existing = store.getAllTracks()
+        val snapshot = scanSafTree(
+            context = context,
+            tree = tree,
+            existingTracks = existing,
+            artworkCache = artworkCache,
+            onProgress = onProgress,
+        )
+        reconcileSafTree(store = store, snapshot = snapshot, scannedAtMs = nowMs)
         runCatching {
-            store.record(
+            stateStore.record(
                 key,
                 FolderScanOutcome(
                     lastScannedAtMs = nowMs,
@@ -85,13 +91,13 @@ suspend fun syncDocumentTree(
         }
         snapshot
     } catch (error: IOException) {
-        recordScanFailure(store, key, error.message)
+        recordScanFailure(stateStore, key, error.message)
         throw error
     } catch (error: SecurityException) {
-        recordScanFailure(store, key, error.message)
+        recordScanFailure(stateStore, key, error.message)
         throw error
     } catch (error: IllegalArgumentException) {
-        recordScanFailure(store, key, error.message)
+        recordScanFailure(stateStore, key, error.message)
         throw error
     }
 }
@@ -114,14 +120,18 @@ private fun recordScanFailure(store: FolderStateStore, treeUri: String, message:
 class FolderSyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val app = applicationContext as LuSoundApplication
-        val store = FolderStateStore(folderStateFile(app))
+        val stateStore = FolderStateStore(folderStateFile(app))
         val trees = grantedTreeUris(app).sorted()
-        var succeeded = false
         var failed = false
         for (treeUri in trees) {
             try {
-                syncDocumentTree(app, app.database, store, treeUri.toUri())
-                succeeded = true
+                syncSafTree(
+                    context = app,
+                    store = app.store,
+                    artworkCache = app.artworkCache,
+                    stateStore = stateStore,
+                    tree = treeUri.toUri(),
+                )
             } catch (error: IOException) {
                 failed = true
                 Log.w("LuSoundFolderSync", buildJsonObject { put("event", "folder_sync_failed"); put("reason", error.message) }.toString())
@@ -133,7 +143,6 @@ class FolderSyncWorker(context: Context, parameters: WorkerParameters) : Corouti
                 Log.w("LuSoundFolderSync", buildJsonObject { put("event", "folder_uri_invalid"); put("reason", error.message) }.toString())
             }
         }
-        if (succeeded) scheduleMetadata(app)
         return if (failed) Result.failure() else Result.success()
     }
 }

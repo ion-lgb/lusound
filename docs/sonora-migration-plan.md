@@ -61,7 +61,7 @@ Sonora 仅 `SonoraCore`、`SonoraLyrics` 与 `CueSheetParser` 为无平台依赖
 ```mermaid
 flowchart TD
     UI["ui/ (Compose + com/convx Liquid Glass)"] --> VM["State / ViewModels"]
-    VM --> Data["data/ (Room WAL + FTS5 + ArtworkCache)"]
+    VM --> Data["data/ (Room WAL + FTS4 + ArtworkCache)"]
     VM --> Library["library/ (SAF + MediaStore + CUE)"]
     VM --> Plugins["plugins/ (QuickJS 沙盒 + 平台目录)"]
     VM --> Lyrics["lyrics/ (LrcParser + LyricsCoordinator)"]
@@ -84,7 +84,7 @@ flowchart TD
 | Sonora 模块 | Android 目标位置 | 核心职责 |
 | :--- | :--- | :--- |
 | `SonoraCore` | `core/model/`、`core/contract/` | 纯 Kotlin 领域模型（`Track`、`AudioQuality`、`Playlist`、`PluginManifest`、`LyricDocument`、`EqualizerState` 等）与 `AudioStreamResolver` / `MusicCatalogProvider` 协议接口 |
-| `SonoraData` | `data/` | Room 数据库（SQLite WAL + `@Fts5` 全文检索）、迁移、设置 KV 存储、SHA-256 封面磁盘缓存 |
+| `SonoraData` | `data/` | Room 数据库（SQLite WAL + `@Fts4` 全文检索）、迁移、设置 KV 存储、SHA-256 封面磁盘缓存 |
 | `SonoraLibrary` | `library/` | SAF 监控文件夹、MediaStore 扫描、`CueSheetParser`（编码探测与整轨区间切分）、音频元数据/内嵌封面提取 |
 | `SonoraLyrics` | `lyrics/` | `LrcParser`（逐行/逐字/双语翻译/罗马音）与 `LyricsCoordinator`（本地与跨源歌词协同） |
 | `SonoraPlugins` | `plugins/` | `quickjs-kt` 单线程沙盒、5 项原生桥接（环境/网络/加密/Zlib/Buffer）、`LXCustomSourceRuntime`、`SonoraJSCatalogRuntime`、`LXPlatformCatalogProvider`、`LXPlaylistCatalogExtension`、`PluginManager` |
@@ -104,7 +104,7 @@ flowchart TD
 
 1. **`tracks`**：统一管理本地单曲（`LOCAL`）、CUE 分轨（`CUE`）与在线插件曲目（`REMOTE_PLUGIN`）。
    - 核心字段：`id`、`title`、`artist`、`album`、`albumArtist`、`genre`、`year`、`trackNumber`、`discNumber`、`durationSec`、`sourceKind`、`sourceKey`（`local` / `wy` / `tx` / `kw` / `kg` / `mg` / 插件 ID）、`remoteId`、`fileUri`、`cueFileUri`、`cueStartTime`、`cueEndTime`、`fileModifiedAt`、`fileSize`、`artworkPath`、`artworkUrl`、`embeddedLyrics`、`codec`、`sampleRate`、`bitDepth`、`bitrateKbps`、`availableQualitiesJson`、`dateAdded`、`isFavorite`、`extraMetadataJson`。
-2. **`tracks_fts`**：Room `@Fts5` 虚拟表（映射 `title`、`artist`、`album`、`genre`，`unicode61` 分词），支持中英文毫秒级检索。
+2. **`tracks_fts`**：Room `@Fts4` 虚拟表（映射 `title`、`artist`、`album`、`genre`，`unicode61` 分词，兼容 Room 2.8.4 与 Android API 26+ 内置 SQLite），支持中英文毫秒级检索。
 3. **`playlists`**：本地歌单与远端同步歌单（含 `remoteSourceKey`、`remotePlaylistId`、`remoteShareUrl`、`autoSync`、`lastSyncedAt`）。
 4. **`playlist_items`**：歌单条目关联与 `sortOrder`、`addedAt`（外键 `ON DELETE CASCADE`）。注意：若支持同一歌单内重复曲目，延续 LuSound 的 `(playlistId, position)` 联合主键设计或独立条目 ID，避免排序时触发瞬时主键冲突。
 5. **`watched_folders`**：SAF 授权目录（`id`、`treeUri`、`displayName`、`lastScannedAt`、`trackCount`）。
@@ -197,7 +197,7 @@ Android 没有系统级 `JavaScriptCore`，采用 Maven 预编译的 Kotlin Quic
   3. **设置与插件（`Settings`）**：
      - **插件中心（设置一级入口 + 主页胶囊直达）**：支持本地 `.js` 文件选择器导入与 URL 在线导入、查看已安装 LX 音源与目录插件、启停开关、设为主音源、查看支持平台/音质矩阵、插件 `updateAlert` 更新提醒与实时诊断日志面板。
      - **常规与音频设置**：监控文件夹管理（SAF 添加/立即扫描/移除）、默认音质与自动降级开关、Media3 LRU 播放缓存开关/上限与一键清空、外观模式（跟随系统/浅色/深色）。
-  4. **独立圆形搜索按钮（`standaloneTab("search")`）**：实时聚合本地 FTS5 曲库与多平台公开搜索/自定义目录插件，展示音质徽章（`HR` / `SQ` / `HQ` / `DSD`）与所属平台标签。
+  4. **独立圆形搜索按钮（`standaloneTab("search")`）**：实时聚合本地 FTS4 曲库与多平台公开搜索/自定义目录插件，展示音质徽章（`HR` / `SQ` / `HQ` / `DSD`）与所属平台标签。
 - **全屏播放器与沉浸歌词**（改造自现有 [PlayerScreen.kt](../app/src/main/kotlin/app/lusound/ui/PlayerScreen.kt)）：
   - **动态专辑流光（`AlbumAuraExtractor`）**：提取封面主色调驱动全屏流光背景，确保高对比度文字可读性。
   - **沉浸歌词视图**：当前行居中放大高亮、逐字平滑染色、双语/罗马音副行展示、非活跃行柔化、点击任意行跳播、底部可切换显示 32 段实时频谱可视化。
@@ -217,8 +217,8 @@ Android 没有系统级 `JavaScriptCore`，采用 Maven 预编译的 Kotlin Quic
 | 阶段 | 核心交付物 | 验收标准 |
 | :--- | :--- | :--- |
 | **Pre-Phase 0：Git 基线留档与分支准备** | 整理提交当前 `main` 上的未提交改动并创建旧版 LuSound 保留点（分支/tag）；基于此切出重构分支 `feat/sonora-migration` | 工作区干净、旧版 LuSound 可随时回溯，`feat/sonora-migration` 就绪 |
-| **Phase 0：清场与骨架重建** | 100% 删除 `cloud/*`、`ncm/*`、旧 `metadata/*` 与冗余依赖；保持 `app.lusound` 标识；建立 `core/` 与 `sonora.db`（v1，8 表 + `@Fts5`），实现旧 `lusound.db` / `playback-state.json` 清理与 `persistedUriPermissions` 自动导入 | 上述构建与 Lint 命令通过，空壳 Liquid Glass 3+1 导航框架可冷启动 |
-| **Phase 1：本地曲库 + CUE + 歌词** | 迁移 `CueSheetParser`、重构 SAF/MediaStore 双入口扫描与 `identityKey` 去重隐藏、移植 `LrcParser` 与 `ArtworkCache` | JVM 单测覆盖 CUE 多编码分轨、`.wav`→`.flac` 映射、双源去重、FTS5 中文搜索与增强 LRC 解析；设备端可扫入本地无损/CUE 并浏览资料库 |
+| **Phase 0：清场与骨架重建** | 100% 删除 `cloud/*`、`ncm/*`、旧 `metadata/*` 与冗余依赖；保持 `app.lusound` 标识；建立 `core/` 与 `sonora.db`（v1，8 表 + `@Fts4`），实现旧 `lusound.db` / `playback-state.json` 清理与 `persistedUriPermissions` 自动导入 | 上述构建与 Lint 命令通过，空壳 Liquid Glass 3+1 导航框架可冷启动 |
+| **Phase 1：本地曲库 + CUE + 歌词** | 迁移 `CueSheetParser`、重构 SAF/MediaStore 双入口扫描与 `identityKey` 去重隐藏、移植 `LrcParser` 与 `ArtworkCache` | JVM 单测覆盖 CUE 多编码分轨、`.wav`→`.flac` 映射、双源去重、FTS4 中文搜索与增强 LRC 解析；设备端可扫入本地无损/CUE 并浏览资料库 |
 | **Phase 2：QuickJS 沙盒与 LX v2 协议** | 集成 `io.github.dokar3:quickjs-kt`（v1.1.3）与单线程调度；实现 Environment / Network（仅 http/https+限流超时）/ Crypto / Zlib / Buffer 桥接；完成 `LxCustomSourceRuntime`、`SonoraJsCatalogRuntime`、`PluginManager`（本地+URL 导入） | JVM 自动化测试跑通 Sonora 示例插件（`demo-lx-source.js`、`demo-catalog-plugin.js`）及全部协议/安全边界用例 |
 | **Phase 3：多平台公开目录与歌单广场** | 1:1 对齐上游移植 `LxPlatformCatalogProvider` 与 `LxPlaylistCatalogExtension`；打通聚合搜索、歌单广场、分享链接导入歌单与同步、跨源歌词补全（配合 `opencc4j` 繁简规范化） | `MockWebServer` JVM 单测覆盖各平台解析与异常降级；设备端可浏览歌单广场、导入并同步歌单 |
 | **Phase 4：Media3 音频增强与 DSP** | 接入 `PluginResolvingDataSource`、可选 Media3 LRU 播放缓存（256MB 默认上限）、`QualitySwitchCoordinator`、Media3 CUE `ClippingConfiguration`、`SonoraEqAudioProcessor`（10 段 EQ）与 `SpectrumAudioProcessor`（32 段 FFT） | 在线曲目流式播放与缓存正常；切换音质保留进度且支持自动降级；EQ 与实时频谱生效；CUE 区间起止与 Seek 准确 |
@@ -232,7 +232,7 @@ Android 没有系统级 `JavaScriptCore`，采用 Maven 预编译的 Kotlin Quic
 以下设计决策已在对齐阶段全部确认，可直接作为各阶段开发的权威约束：
 
 - [x] **1. 产品名称与包名**：保留应用名 `琉声 LuSound` 与 `app.lusound`（`applicationId`、`namespace` 及 `LUSOUND_*` 签名配置不变），仅内部全面重构为 Sonora 架构。
-- [x] **2. 覆盖升级与旧数据迁移**：启用全新数据库 `sonora.db`（v1 起步）并清理旧 `lusound.db` 与旧 `playback-state.json`；首次启动时自动把系统已持久化的 SAF 目录权限导入 `watched_folders` 并触发重扫。
+- [x] **2. 覆盖升级与旧数据迁移**：启用全新数据库 `sonora.db`（v1 起步，8 表 + `@Fts4`）并清理旧 `lusound.db` 与旧 `playback-state.json`；首次启动时自动把系统已持久化的 SAF 目录权限导入 `watched_folders` 并触发重扫。
 - [x] **3. 旧功能移除边界**：100% 移除私有云（Subsonic / Jellyfin / Plex）、NCM 解密与旧元数据手动编辑/LRCLIB/MusicBrainz；仅保留底层本地数据安全不变量（未挂载卷保护、扫描失败不删库、`identityKey` 去重）及 `opencc4j` 繁简规范化。
 - [x] **4. 上游权威参考**：以 `ion-lgb/Sonora` `main`（@ `d7f825e774dabd11d2f92d6514709b976262fdb1`）为权威参考源，1:1 对齐数据模型、插件协议与 5 个公开平台目录逻辑。
 - [x] **5. QuickJS 集成方案**：使用 Maven 预编译 Kotlin QuickJS 绑定 `io.github.dokar3:quickjs-kt`（v1.1.3，Android + JVM 双平台产物），Phase 2 无需 NDK 即可在 JVM 单测与 CI 中跑通真实 JS 沙盒测试。

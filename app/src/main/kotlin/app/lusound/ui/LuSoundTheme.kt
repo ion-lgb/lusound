@@ -21,8 +21,8 @@ import com.convx.music.ui.utils.rememberIosOverscrollFactory
 
 /** Convx AppleTokens/Type.kt type scale, continuous shapes and theme-adaptive default surfaces (GPL-3.0). */
 @Composable
-fun LuSoundTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(
+fun LuSoundTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    val colors = if (darkTheme) darkColorScheme(
         primary = Color(0xFFFF526B), onPrimary = Color.White,
         primaryContainer = Color(0xFF4D2630), onPrimaryContainer = Color(0xFFFFD9DF),
         secondary = Color(0xFFC7C7CC), onSecondary = Color(0xFF1C1C1E),
