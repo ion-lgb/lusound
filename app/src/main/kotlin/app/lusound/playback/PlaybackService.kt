@@ -1,14 +1,20 @@
 package app.lusound.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
@@ -18,24 +24,60 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import app.lusound.LuSoundApplication
 import app.lusound.MainActivity
+import app.lusound.core.model.RepeatMode
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 const val AUDIO_SESSION_COMMAND: String = "app.lusound.AUDIO_SESSION"
 
-/** Owns playback independently of the activity; Media3 manages foreground notification lifetime. */
+/**
+ * Owns Media3 ExoPlayer playback independently of the activity:
+ * - Wires [SonoraEqAudioProcessor] and [SpectrumAudioProcessor] inline into [DefaultAudioSink]
+ * - Uses [PluginResolvingDataSource] + optional [PlaybackCacheManager] for lazy remote resolution
+ * - Persists playback queue/position restoration snapshots without ever storing stream URLs
+ */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
+    private lateinit var app: LuSoundApplication
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
-        val app = application as LuSoundApplication
-        val httpFactory = OkHttpDataSource.Factory(app.http)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        app = application as LuSoundApplication
+        val hub = app.playbackHub
 
-        val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        serviceScope.launch {
+            app.store.observeEqualizerState().collect { state ->
+                hub.applyEqualizerState(state)
+            }
+        }
+        serviceScope.launch {
+            app.store.observePlaybackCacheConfig().collect { config ->
+                hub.applyCacheConfig(config)
+            }
+        }
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(hub.eqProcessor, hub.spectrumProcessor))
+                .build()
+        }
+
+        val mediaDataSourceFactory = hub.buildCachedMediaDataSourceFactory(this)
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory))
             .build()
             .apply {
                 setAudioAttributes(
@@ -49,15 +91,39 @@ class PlaybackService : MediaSessionService() {
                 setWakeMode(C.WAKE_MODE_NETWORK)
             }
 
+        player.addListener(
+            object : Player.Listener {
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    persistCurrentSnapshot(player)
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!isPlaying) {
+                        hub.spectrumProcessor.clearBands()
+                    }
+                    persistCurrentSnapshot(player)
+                }
+
+                override fun onRepeatModeChanged(repeatMode: Int) {
+                    persistCurrentSnapshot(player)
+                }
+
+                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                    persistCurrentSnapshot(player)
+                }
+            },
+        )
+
         val activityIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val bitmapDataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.http))
         val bitmapLoader = DataSourceBitmapLoader(
             DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(),
-            dataSourceFactory,
+            bitmapDataSourceFactory,
         )
 
         session = MediaSession.Builder(this, player)
@@ -103,11 +169,34 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
+    private fun persistCurrentSnapshot(player: Player) {
+        val count = player.mediaItemCount
+        if (count <= 0) return
+        val ids = (0 until count).map { idx -> player.getMediaItemAt(idx).mediaId }
+        val snapshot = PlaybackRestorationSnapshot(
+            queueTrackIds = ids,
+            currentIndex = player.currentMediaItemIndex.coerceIn(0, ids.lastIndex),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            repeatMode = when (player.repeatMode) {
+                Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+                else -> RepeatMode.OFF
+            },
+            shuffleEnabled = player.shuffleModeEnabled,
+        )
+        serviceScope.launch(Dispatchers.IO) {
+            PlaybackRestoration.save(app.store, snapshot)
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
     override fun onDestroy() {
+        persistCurrentSnapshot(session.player)
+        app.playbackHub.spectrumProcessor.clearBands()
         session.player.release()
         session.release()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

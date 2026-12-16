@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,12 +53,12 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -83,10 +84,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import app.lusound.core.model.AudioQuality
+import app.lusound.core.model.EqualizerPreset
+import app.lusound.core.model.EqualizerState
 import app.lusound.core.model.PlaybackCacheConfig
 import app.lusound.core.model.Playlist
+import app.lusound.core.model.QualityPreference
+import app.lusound.core.model.RepeatMode
 import app.lusound.core.model.SonoraThemeId
 import app.lusound.core.model.Track
 import app.lusound.core.model.TrackSourceKind
@@ -175,9 +182,36 @@ fun LuSoundApp(
             val remotePlaylistLoading by library.remotePlaylistLoading.collectAsStateWithLifecycle()
             val playlistSyncBusy by library.playlistSyncBusy.collectAsStateWithLifecycle()
             val cacheConfig by library.cacheConfig.collectAsStateWithLifecycle()
+            val qualityPreference by library.qualityPreference.collectAsStateWithLifecycle()
+            val equalizerState by library.equalizerState.collectAsStateWithLifecycle()
+            val spectrumBands by library.spectrumBands.collectAsStateWithLifecycle()
+            val resolvedStreams by library.resolvedStreams.collectAsStateWithLifecycle()
+            val cacheUsageBytes by library.cacheUsageBytes.collectAsStateWithLifecycle()
             val scanning by library.scanning.collectAsStateWithLifecycle()
             val scanProgress by library.scanProgress.collectAsStateWithLifecycle()
             val error by library.error.collectAsStateWithLifecycle()
+
+            var restoredOnce by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(controller) {
+                val player = controller ?: return@LaunchedEffect
+                if (!restoredOnce && player.mediaItemCount == 0) {
+                    restoredOnce = true
+                    library.loadRestoredQueue()?.let { (snapshot, restoredTracks) ->
+                        val items = restoredTracks.map { toMediaItem(it, qualityPreference) }
+                        if (items.isNotEmpty()) {
+                            val idx = snapshot.currentIndex.coerceIn(0, items.lastIndex)
+                            player.setMediaItems(items, idx, snapshot.positionMs.coerceAtLeast(0L))
+                            player.repeatMode = when (snapshot.repeatMode) {
+                                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                                RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                                RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                            }
+                            player.shuffleModeEnabled = snapshot.shuffleEnabled
+                            player.prepare()
+                        }
+                    }
+                }
+            }
 
             var miniState by remember { mutableStateOf(MiniPlayerSnapshot()) }
             DisposableEffect(controller) {
@@ -201,6 +235,12 @@ fun LuSoundApp(
                         override fun onEvents(player: Player, events: Player.Events) {
                             sync()
                         }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            library.reportError(
+                                error.cause?.message ?: error.message ?: "音频播放失败，请检查音源插件或网络",
+                            )
+                        }
                     }
                     controller.addListener(listener)
                     onDispose { controller.removeListener(listener) }
@@ -221,22 +261,20 @@ fun LuSoundApp(
             fun playQueue(queue: List<Track>, startIndex: Int) {
                 if (startIndex !in queue.indices) return
                 val target = queue[startIndex]
-                if (target.isRemote && target.fileUri.isNullOrBlank()) {
-                    library.reportError("在线音源实时解析播放将于 Phase 4 接入；当前可浏览曲目、导入歌单并同步至本地资料库。")
-                    return
-                }
-                val playable = queue.filterNot { it.isRemote && it.fileUri.isNullOrBlank() }
-                val adjustedIndex = playable.indexOfFirst { it.id == target.id }
-                if (adjustedIndex < 0) return
                 val player = controller
                 if (player == null) {
                     library.reportError("播放服务尚未连接，请稍后重试。")
                     return
                 }
-                player.setMediaItems(playable.map(::toMediaItem), adjustedIndex, 0L)
+                library.prepareQueueForPlayback(queue)
+                val items = queue.map { toMediaItem(it, qualityPreference) }
+                player.setMediaItems(items, startIndex, 0L)
                 player.prepare()
                 player.play()
                 library.recordPlay(target)
+                if (target.isRemote) {
+                    library.refreshCacheUsage()
+                }
             }
 
             BackHandler(
@@ -393,8 +431,18 @@ fun LuSoundApp(
                                         onRemoveFolder = library::removeWatchedFolder,
                                         themeId = themeId,
                                         onSelectTheme = library::setTheme,
+                                        qualityPreference = qualityPreference,
+                                        onSelectQuality = library::setPreferredQuality,
+                                        onToggleQualityFallback = library::setAllowQualityFallback,
+                                        equalizerState = equalizerState,
+                                        onToggleEqualizer = library::setEqualizerEnabled,
+                                        onSelectEqualizerPreset = library::applyEqualizerPreset,
+                                        onChangeEqualizerBand = library::setEqualizerBandGain,
+                                        onChangeEqualizerPreamp = library::setEqualizerPreamp,
                                         cacheConfig = cacheConfig,
+                                        cacheUsageBytes = cacheUsageBytes,
                                         onToggleCache = library::setCacheEnabled,
+                                        onClearCache = library::clearPlaybackCache,
                                     )
                                 }
                             }
@@ -428,8 +476,11 @@ fun LuSoundApp(
                         scroll = navScroll,
                         accessory = if (miniState.mediaId != null) {
                             { _ ->
+                                val resolvedQuality = miniState.mediaId?.let { resolvedStreams[it]?.quality }
                                 CompactMiniPlayer(
                                     snapshot = miniState,
+                                    resolvedQuality = resolvedQuality,
+                                    spectrumBands = spectrumBands,
                                     onTogglePlay = {
                                         controller?.let {
                                             if (it.isPlaying) it.pause() else it.play()
@@ -489,6 +540,8 @@ fun LuSoundApp(
 @Composable
 private fun CompactMiniPlayer(
     snapshot: MiniPlayerSnapshot,
+    resolvedQuality: AudioQuality?,
+    spectrumBands: List<Float>,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -502,13 +555,22 @@ private fun CompactMiniPlayer(
     ) {
         Artwork(snapshot.artwork, Modifier.size(36.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                snapshot.title.ifEmpty { "正在播放" },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    snapshot.title.ifEmpty { "正在播放" },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (resolvedQuality != null) {
+                    RowBadge(resolvedQuality.shortBadge)
+                }
+            }
             if (snapshot.artist.isNotEmpty()) {
                 Text(
                     snapshot.artist,
@@ -519,6 +581,9 @@ private fun CompactMiniPlayer(
                 )
             }
         }
+        if (snapshot.playing && spectrumBands.isNotEmpty()) {
+            MiniSpectrumBarRow(spectrumBands, Modifier.height(18.dp))
+        }
         IconButton(onClick = onTogglePlay, modifier = Modifier.size(36.dp)) {
             Icon(
                 if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -527,6 +592,30 @@ private fun CompactMiniPlayer(
         }
         IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
+        }
+    }
+}
+
+@Composable
+private fun MiniSpectrumBarRow(bands: List<Float>, modifier: Modifier = Modifier) {
+    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        val sampleCount = 8
+        val step = (bands.size / sampleCount).coerceAtLeast(1)
+        for (i in 0 until sampleCount) {
+            val idx = (i * step).coerceIn(0, bands.lastIndex)
+            val level = bands[idx].coerceIn(0.12f, 1f)
+            Box(
+                Modifier
+                    .width(2.dp)
+                    .height((4f + level * 14f).dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(barColor),
+            )
         }
     }
 }
@@ -966,9 +1055,21 @@ private fun SettingsScreen(
     onRemoveFolder: (String) -> Unit,
     themeId: SonoraThemeId,
     onSelectTheme: (SonoraThemeId) -> Unit,
+    qualityPreference: QualityPreference,
+    onSelectQuality: (AudioQuality) -> Unit,
+    onToggleQualityFallback: (Boolean) -> Unit,
+    equalizerState: EqualizerState,
+    onToggleEqualizer: (Boolean) -> Unit,
+    onSelectEqualizerPreset: (EqualizerPreset) -> Unit,
+    onChangeEqualizerBand: (Int, Float) -> Unit,
+    onChangeEqualizerPreamp: (Float) -> Unit,
     cacheConfig: PlaybackCacheConfig,
+    cacheUsageBytes: Long,
     onToggleCache: (Boolean) -> Unit,
+    onClearCache: () -> Unit,
 ) {
+    var expandEqBands by rememberSaveable { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1052,6 +1153,146 @@ private fun SettingsScreen(
             }
         }
         item {
+            ConvxSettingsHeader("默认音质与 10 段参数均衡器")
+            SettingsGroup {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("默认在线音质", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val tiers = listOf(
+                            AudioQuality.STANDARD_128,
+                            AudioQuality.HIGH_320,
+                            AudioQuality.LOSSLESS_FLAC,
+                            AudioQuality.HI_RES_24BIT,
+                            AudioQuality.HI_RES,
+                        )
+                        tiers.forEach { quality ->
+                            FilterChip(
+                                selected = qualityPreference.preferredQuality == quality,
+                                onClick = { onSelectQuality(quality) },
+                                label = { Text(quality.shortBadge) },
+                                modifier = Modifier.testTag("settings_quality_${quality.rawValue}"),
+                            )
+                        }
+                    }
+                }
+                ConvxSettingsDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动音质降级", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "目标音质不可用时按顺序尝试次高音质",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    ConvxSettingsSwitch(
+                        checked = qualityPreference.allowAutomaticFallback,
+                        onCheckedChange = onToggleQualityFallback,
+                        modifier = Modifier.testTag("settings_quality_fallback"),
+                    )
+                }
+                ConvxSettingsDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("10 段 IIR 参数均衡器", style = MaterialTheme.typography.titleMedium)
+                        val presetName = EqualizerPreset.entries
+                            .firstOrNull { it.id == equalizerState.presetId }?.displayName ?: "自定义"
+                        Text(
+                            if (equalizerState.enabled) "已启用 · $presetName" else "直通模式（Media3 管线内处理）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    ConvxSettingsSwitch(
+                        checked = equalizerState.enabled,
+                        onCheckedChange = onToggleEqualizer,
+                        modifier = Modifier.testTag("settings_eq_switch"),
+                    )
+                }
+                if (equalizerState.enabled) {
+                    ConvxSettingsDivider()
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            EqualizerPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = equalizerState.presetId == preset.id,
+                                    onClick = { onSelectEqualizerPreset(preset) },
+                                    label = { Text(preset.displayName) },
+                                    modifier = Modifier.testTag("settings_eq_preset_${preset.id}"),
+                                )
+                            }
+                        }
+                        TextButton(onClick = { expandEqBands = !expandEqBands }) {
+                            Text(if (expandEqBands) "收起 10 频段滑块" else "微调 10 频段与前级（±12 dB）")
+                        }
+                        if (expandEqBands) {
+                            Text(
+                                "前级增益 ${String.format(java.util.Locale.US, "%+.1f", equalizerState.preampDb)} dB",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Slider(
+                                value = equalizerState.preampDb,
+                                onValueChange = onChangeEqualizerPreamp,
+                                valueRange = -12f..12f,
+                            )
+                            val labels = listOf("32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
+                            labels.forEachIndexed { idx, freqLabel ->
+                                val g = equalizerState.bandGainsDb.getOrElse(idx) { 0f }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "$freqLabel Hz",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.width(54.dp),
+                                    )
+                                    Slider(
+                                        value = g,
+                                        onValueChange = { onChangeEqualizerBand(idx, it) },
+                                        valueRange = -12f..12f,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        String.format(java.util.Locale.US, "%+.1f", g),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.width(42.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
             ConvxSettingsHeader("外观与播放缓存")
             SettingsGroup {
                 Row(
@@ -1080,12 +1321,22 @@ private fun SettingsScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("轻量 LRU 播放缓存", style = MaterialTheme.typography.titleMedium)
+                        val usedMb = cacheUsageBytes / (1024.0 * 1024.0)
                         Text(
-                            "默认上限 ${cacheConfig.maxSizeMb} MB · 不提供离线下载",
+                            String.format(
+                                java.util.Locale.US,
+                                "已用 %.1f MB / 上限 %d MB · 不提供离线下载",
+                                usedMb,
+                                cacheConfig.maxSizeMb,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    TextButton(
+                        onClick = onClearCache,
+                        modifier = Modifier.testTag("settings_clear_cache"),
+                    ) { Text("清空") }
                     ConvxSettingsSwitch(
                         checked = cacheConfig.enabled,
                         onCheckedChange = onToggleCache,

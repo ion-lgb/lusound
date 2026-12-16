@@ -9,6 +9,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import app.lusound.LuSoundApplication
+import app.lusound.core.model.AudioQuality
+import app.lusound.core.model.EqualizerPreset
+import app.lusound.core.model.EqualizerState
 import app.lusound.core.model.InstalledPluginRecord
 import app.lusound.core.model.PlayHistoryEntry
 import app.lusound.core.model.PlaybackCacheConfig
@@ -17,12 +20,16 @@ import app.lusound.core.model.PluginDiagnosticLog
 import app.lusound.core.model.PluginException
 import app.lusound.core.model.PluginRemoteUpdateOutcome
 import app.lusound.core.model.PluginUpdateAlert
+import app.lusound.core.model.QualityPreference
 import app.lusound.core.model.RemotePlaylist
 import app.lusound.core.model.RemotePlaylistDetail
+import app.lusound.core.model.ResolvedAudioStream
 import app.lusound.core.model.SearchResultPage
 import app.lusound.core.model.SonoraThemeId
 import app.lusound.core.model.Track
 import app.lusound.core.model.WatchedFolder
+import app.lusound.playback.PlaybackRestoration
+import app.lusound.playback.PlaybackRestorationSnapshot
 import app.lusound.plugins.LxPlatformInfo
 import app.lusound.plugins.LxPlaylistTags
 import app.lusound.plugins.fetchPlaylistDetail
@@ -49,11 +56,13 @@ data class AggregatedSearchResult(
     val remotePages: List<SearchResultPage>,
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LocalLibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LuSoundApplication
     private val store = app.store
     private val pluginManager = app.pluginManager
     private val catalogProvider = app.catalogProvider
+    private val playbackHub = app.playbackHub
     private val stateStore = FolderStateStore(folderStateFile(application))
 
     private var discoverJob: Job? = null
@@ -149,6 +158,25 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
 
     val cacheConfig: StateFlow<PlaybackCacheConfig> = store.observePlaybackCacheConfig()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), PlaybackCacheConfig())
+
+    val qualityPreference: StateFlow<QualityPreference> = store.observeQualityPreference()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), QualityPreference())
+
+    val equalizerState: StateFlow<EqualizerState> = store.observeEqualizerState()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), EqualizerState())
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val spectrumBands: StateFlow<List<Float>> = playbackHub.spectrumBands
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val resolvedStreams: StateFlow<Map<String, ResolvedAudioStream>> = playbackHub.resolvedStreams
+
+    private val _cacheUsageBytes = MutableStateFlow(0L)
+    val cacheUsageBytes: StateFlow<Long> = _cacheUsageBytes.asStateFlow()
+
+    init {
+        refreshCacheUsage()
+    }
 
     fun scanMediaStore() {
         viewModelScope.launch {
@@ -532,6 +560,116 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
     fun setCacheEnabled(enabled: Boolean) {
         viewModelScope.launch {
             store.setPlaybackCacheConfig(cacheConfig.value.copy(enabled = enabled))
+        }
+    }
+
+    fun setPreferredQuality(quality: AudioQuality) {
+        viewModelScope.launch {
+            store.setQualityPreference(qualityPreference.value.copy(preferredQuality = quality))
+        }
+    }
+
+    fun setAllowQualityFallback(allow: Boolean) {
+        viewModelScope.launch {
+            store.setQualityPreference(qualityPreference.value.copy(allowAutomaticFallback = allow))
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun setEqualizerEnabled(enabled: Boolean) {
+        val next = equalizerState.value.copy(enabled = enabled)
+        playbackHub.applyEqualizerState(next)
+        viewModelScope.launch { store.setEqualizerState(next) }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun applyEqualizerPreset(preset: EqualizerPreset) {
+        val next = equalizerState.value.copy(
+            presetId = preset.id,
+            bandGainsDb = preset.gainsDb,
+        )
+        playbackHub.applyEqualizerState(next)
+        viewModelScope.launch { store.setEqualizerState(next) }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        val current = equalizerState.value
+        val gains = current.bandGainsDb.toMutableList()
+        if (bandIndex !in gains.indices) return
+        gains[bandIndex] = gainDb.coerceIn(-12f, 12f)
+        val next = current.copy(
+            presetId = "custom",
+            bandGainsDb = gains,
+        )
+        playbackHub.applyEqualizerState(next)
+        viewModelScope.launch { store.setEqualizerState(next) }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun setEqualizerPreamp(preampDb: Float) {
+        val next = equalizerState.value.copy(preampDb = preampDb.coerceIn(-12f, 12f))
+        playbackHub.applyEqualizerState(next)
+        viewModelScope.launch { store.setEqualizerState(next) }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun refreshCacheUsage() {
+        viewModelScope.launch {
+            _cacheUsageBytes.value = playbackHub.cacheManager.currentUsageBytes()
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun clearPlaybackCache() {
+        viewModelScope.launch {
+            _cacheUsageBytes.value = playbackHub.cacheManager.clearCache()
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun prepareQueueForPlayback(tracks: Collection<Track>) {
+        playbackHub.registerTracks(tracks)
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    suspend fun loadRestoredQueue(): Pair<PlaybackRestorationSnapshot, List<Track>>? {
+        val snapshot = PlaybackRestoration.load(store) ?: return null
+        val tracks = PlaybackRestoration.resolveTracks(store, snapshot, qualityPreference.value)
+        if (tracks.isEmpty()) return null
+        playbackHub.registerTracks(tracks)
+        return snapshot to tracks
+    }
+
+    fun saveRestorationSnapshot(snapshot: PlaybackRestorationSnapshot) {
+        viewModelScope.launch {
+            PlaybackRestoration.save(store, snapshot)
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun switchTrackQuality(
+        track: Track,
+        targetQuality: AudioQuality,
+        currentPositionMs: Long,
+        wasPlaying: Boolean,
+        onApply: suspend (ResolvedAudioStream, Long, Boolean) -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                playbackHub.qualitySwitchCoordinator.switchQuality(
+                    track = track,
+                    targetQuality = targetQuality,
+                    allowFallback = qualityPreference.value.allowAutomaticFallback,
+                    currentPositionMs = currentPositionMs,
+                    wasPlaying = wasPlaying,
+                    onApply = onApply,
+                )
+            } catch (error: PluginException) {
+                _error.value = error.message ?: "音质切换失败"
+            } catch (error: IOException) {
+                _error.value = error.message ?: "音质切换网络异常"
+            }
         }
     }
 

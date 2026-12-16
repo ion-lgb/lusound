@@ -9,6 +9,7 @@ import app.lusound.data.openSonoraDatabase
 import app.lusound.data.runLegacyUpgradeIfNeeded
 import app.lusound.lyrics.LyricsCoordinator
 import app.lusound.lyrics.readSafSidecarLrc
+import app.lusound.playback.PlaybackHub
 import app.lusound.plugins.LxPlatformCatalogProvider
 import app.lusound.plugins.PluginManager
 import coil3.ImageLoader
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /** Application-scoped connectors shared by the UI, playback service, and WorkManager. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LuSoundApplication : Application(), SingletonImageLoader.Factory {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -44,6 +46,9 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
         )
     }
     val catalogProvider: LxPlatformCatalogProvider by lazy { LxPlatformCatalogProvider(http) }
+
+    val playbackHub: PlaybackHub by lazy { PlaybackHub(this, store, http, pluginManager) }
+
     val lyricsCoordinator: LyricsCoordinator by lazy {
         LyricsCoordinator(
             sidecarLrcReader = { track -> readSafSidecarLrc(this, track) },
