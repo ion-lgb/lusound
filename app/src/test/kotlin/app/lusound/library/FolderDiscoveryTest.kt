@@ -1,5 +1,8 @@
 package app.lusound.library
 
+import app.lusound.core.model.LocalOriginKind
+import app.lusound.core.model.Track
+import app.lusound.core.model.TrackSourceKind
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertEquals
@@ -10,16 +13,17 @@ import org.junit.Test
 class FolderDiscoveryTest {
 
     private fun treeTrack(uri: String, treeUri: String): Track = Track(
-        uri = uri,
+        id = uri,
         title = "Title",
         artist = "Artist",
         album = "Album",
-        folder = "Music",
-        durationMs = 10_000L,
-        artworkUri = null,
-        container = "mp3",
-        sourceKind = TrackSource.DOCUMENT_TREE,
-        sourceRef = treeUri,
+        durationSec = 10.0,
+        codec = "mp3",
+        sourceKind = TrackSourceKind.LOCAL,
+        sourceKey = "local",
+        fileUri = uri,
+        originKind = LocalOriginKind.SAF,
+        originRef = treeUri,
     )
 
     @Test

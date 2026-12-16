@@ -1,5 +1,7 @@
 package app.lusound.library
 
+import app.lusound.core.model.LocalOriginKind
+import app.lusound.core.model.Track
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -24,28 +26,28 @@ val KNOWN_MUSIC_SOURCES: List<MusicSourcePreset> = listOf(
         appName = "网易云音乐",
         relativePath = "netease/cloudmusic/Music",
         initialDocumentId = "primary:netease/cloudmusic/Music",
-        supportSummary = "支持标准音频与 NCM 内存解密；若客户端保存在 Android/data 私有目录，受系统限制需先导出到公开目录",
+        supportSummary = "支持标准音频与 CUE/旁置歌词扫描；若客户端保存在 Android/data 私有目录，受系统限制需先导出到公开目录",
     ),
     MusicSourcePreset(
         id = "qqmusic",
         appName = "QQ 音乐",
         relativePath = "qqmusic/song",
         initialDocumentId = "primary:qqmusic/song",
-        supportSummary = "支持标准音频；QMC 加密格式暂不支持，扫描后如实统计",
+        supportSummary = "支持标准音频与 CUE/旁置歌词扫描；QMC 加密格式暂不支持，扫描后如实统计",
     ),
     MusicSourcePreset(
         id = "kugou",
         appName = "酷狗音乐",
         relativePath = "kgmusic/download",
         initialDocumentId = "primary:kgmusic/download",
-        supportSummary = "支持标准音频；KGM/KGMA 加密格式暂不支持，扫描后如实统计",
+        supportSummary = "支持标准音频与 CUE/旁置歌词扫描；KGM/KGMA 加密格式暂不支持，扫描后如实统计",
     ),
     MusicSourcePreset(
         id = "system_music",
         appName = "系统音乐目录",
         relativePath = "Music",
         initialDocumentId = "primary:Music",
-        supportSummary = "支持标准音频与公开保存的 NCM 文件",
+        supportSummary = "支持标准音频、无损分轨 CUE 与同目录旁置 .lrc 歌词扫描",
     ),
 )
 
@@ -208,8 +210,8 @@ fun buildManagedFolders(
     displayPathOf: (String) -> String,
 ): List<ManagedFolder> {
     val treeTracks = storedTracks
-        .filter { it.sourceKind == TrackSource.DOCUMENT_TREE && it.sourceRef != null }
-        .groupBy { requireNotNull(it.sourceRef) }
+        .filter { it.originKind == LocalOriginKind.SAF && it.originRef != null }
+        .groupBy { requireNotNull(it.originRef) }
     val allUris = (grantedTreeUris + treeTracks.keys).sorted()
     return allUris.map { treeUri ->
         val outcome = outcomes[treeUri]

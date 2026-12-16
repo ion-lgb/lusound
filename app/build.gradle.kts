@@ -52,11 +52,6 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation("com.github.houbb:opencc4j:1.14.0")
-    implementation("org.jellyfin.sdk:jellyfin-core:1.8.12")
-    // SDK request URLs are not logged; LuSound reports failures through its structured network logs and UI.
-    implementation("org.slf4j:slf4j-nop:2.0.19")
-    implementation("com.squareup.retrofit2:retrofit:3.0.0")
-    implementation("com.squareup.retrofit2:converter-kotlinx-serialization:3.0.0")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.7.1")

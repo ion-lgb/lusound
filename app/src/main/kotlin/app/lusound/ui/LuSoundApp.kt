@@ -1,268 +1,424 @@
 package app.lusound.ui
 
-import androidx.compose.animation.*
-import androidx.compose.foundation.lazy.itemsIndexed
-
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.*
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import com.convx.music.ui.utils.Motion
-import com.convx.music.ui.component.shapes.ContinuousRoundedRectangle
-import com.convx.music.ui.component.floatingtabbar.rememberFloatingTabBarScrollConnection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
-import app.lusound.library.*
-import app.lusound.playback.toMediaItem
-import coil3.compose.AsyncImage
+import app.lusound.core.model.PlaybackCacheConfig
+import app.lusound.core.model.SonoraThemeId
+import app.lusound.data.SonoraStore
 import com.convx.music.ui.component.backdrop.Backdrop
 import com.convx.music.ui.component.backdrop.backdrops.layerBackdrop
 import com.convx.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
-
-enum class LibraryTab(val label: String) { SONGS("歌曲"), ALBUMS("专辑"), ARTISTS("艺术家"), FOLDERS("文件夹"), PLAYLISTS("歌单") }
+import com.convx.music.ui.component.floatingtabbar.FloatingTabBarScrollConnection
+import com.convx.music.ui.component.floatingtabbar.rememberFloatingTabBarScrollConnection
+import com.convx.music.ui.utils.Motion
+import kotlinx.coroutines.launch
 
 @Composable
-fun LuSoundApp(library: LibraryViewModel, controller: MediaController?, hasPermission: Boolean,
-    requestPermission: () -> Unit, importFiles: () -> Unit, importFolder: (android.net.Uri?) -> Unit, requestNotifications: () -> Unit, openEqualizer: () -> Unit,
-    importManualLyrics: (Track) -> Unit = {}, importManualCover: (Track) -> Unit = {}) {
-    val servers: app.lusound.cloud.ServersViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-    LuSoundTheme {
+fun LuSoundApp(
+    store: SonoraStore,
+    @Suppress("UNUSED_PARAMETER") controller: MediaController?,
+) {
+    val themeId by store.observeTheme().collectAsStateWithLifecycle(initialValue = SonoraThemeId.SYSTEM)
+    val darkTheme = when (themeId) {
+        SonoraThemeId.SYSTEM -> isSystemInDarkTheme()
+        SonoraThemeId.LIGHT -> false
+        SonoraThemeId.DARK -> true
+    }
+
+    LuSoundTheme(darkTheme = darkTheme) {
         val colors = MaterialTheme.colorScheme
-        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        val focus = LocalFocusManager.current
         CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
-        val tracks by library.tracks.collectAsStateWithLifecycle()
-        val metadata by library.metadata.collectAsStateWithLifecycle()
-        val playlists by library.playlists.collectAsStateWithLifecycle()
-        val entries by library.entries.collectAsStateWithLifecycle()
-        val scanning by library.scanning.collectAsStateWithLifecycle()
-        val error by library.error.collectAsStateWithLifecycle()
-        val grantedUris by library.grantedUriPermissions.collectAsStateWithLifecycle()
-        val availabilityFor: (Track) -> OfflineAvailability = { offlineAvailability(it, hasPermission, grantedUris) }
-        var tab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
-        var group by rememberSaveable { mutableStateOf<String?>(null) }
-        var searchRequest by remember { mutableIntStateOf(0) }
-        var query by rememberSaveable { mutableStateOf("") }
-        var settings by rememberSaveable { mutableStateOf(false) }
-        var fullPlayer by rememberSaveable { mutableStateOf(false) }
-        var createPlaylist by remember { mutableStateOf(false) }
-        var renamePlaylist by remember { mutableStateOf<Playlist?>(null) }
-        var addTrack by remember { mutableStateOf<Track?>(null) }
-        var editMetadataTrack by remember { mutableStateOf<Track?>(null) }
-        var playlistName by remember { mutableStateOf("") }
-        var renamedPlaylist by remember { mutableStateOf("") }
-        val playback = rememberPlayback(controller)
-        val playerMotion = rememberPlayerMotion(fullPlayer) { fullPlayer = it }
-        val navScroll = rememberFloatingTabBarScrollConnection()
-        val currentTrack = tracks.firstOrNull { it.uri == playback.mediaId }
-        val currentMetadata = metadata.firstOrNull { it.uri == playback.mediaId && currentTrack != null && it.fingerprint == app.lusound.metadata.metadataFingerprint(currentTrack) }
-        LaunchedEffect(currentTrack?.uri) { currentTrack?.let(library::loadMetadata) }
-        LaunchedEffect(tracks, controller) {
-            controller?.let { player ->
-                val indexed = tracks.associateBy { it.uri }
-                for (index in 0 until player.mediaItemCount) {
-                    val item = player.getMediaItemAt(index)
-                    val track = indexed[item.mediaId] ?: continue
-                    val artwork = track.artworkUri
-                    if (item.mediaMetadata.artworkUri?.toString() != artwork) player.replaceMediaItem(index,
-                        item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(artwork?.let(android.net.Uri::parse)).build()).build())
+            var destination by rememberSaveable { mutableStateOf(RootDestination.HOME) }
+            var showSearch by rememberSaveable { mutableStateOf(false) }
+            var showPluginCenter by rememberSaveable { mutableStateOf(false) }
+
+            val tracks by store.observeTracks().collectAsStateWithLifecycle(initialValue = emptyList())
+            val folders by store.observeWatchedFolders().collectAsStateWithLifecycle(initialValue = emptyList())
+            val plugins by store.observePlugins().collectAsStateWithLifecycle(initialValue = emptyList())
+            val cacheConfig by store.observePlaybackCacheConfig().collectAsStateWithLifecycle(
+                initialValue = PlaybackCacheConfig(),
+            )
+
+            val backdrop = rememberLayerBackdrop()
+            val navScroll = rememberFloatingTabBarScrollConnection()
+            val pageState = rememberSaveableStateHolder()
+            val scope = rememberCoroutineScope()
+
+            BackHandler(showSearch || showPluginCenter) {
+                when {
+                    showSearch -> showSearch = false
+                    showPluginCenter -> showPluginCenter = false
                 }
             }
-        }
-        val mainPageState = rememberSaveableStateHolder()
-        val backdrop = rememberLayerBackdrop()
-        val snackbar = remember { SnackbarHostState() }
-        LaunchedEffect(error) { error?.let { snackbar.showSnackbar(it); library.clearError() } }
-        BackHandler(fullPlayer || settings || group != null) {
-            when { fullPlayer -> fullPlayer = false; settings -> settings = false; else -> group = null }
-        }
-        fun play(items: List<Track>, index: Int) {
-            if (controller == null) { library.reportError("播放服务尚未连接，请稍后重试。"); return }
-            controller.setMediaItems(items.map(::toMediaItem), index, 0)
-            controller.prepare(); controller.play()
-        }
-        Box(Modifier.fillMaxSize().background(colors.background).testTag("lusound_root")) {
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                MusicAtmosphere(playback.artwork)
-                AnimatedContent(settings, Modifier.fillMaxSize(), transitionSpec = {
-                    (fadeIn(tween(200)) + slideInHorizontally(Motion.push()) { if (targetState) it / 8 else -it / 8 }) togetherWith
-                        (fadeOut(tween(160)) + slideOutHorizontally(Motion.push()) { if (targetState) -it / 8 else it / 8 })
-                }, label = "main_navigation") { showSettings ->
-                    mainPageState.SaveableStateProvider(if (showSettings) "settings" else "library") {
-                    if (showSettings) {
-                        SettingsContent(importFiles, requestNotifications, openEqualizer, servers, library, importFolder, { folder ->
-                            controller?.let { player -> for (index in player.mediaItemCount - 1 downTo 0) {
-                                if (player.getMediaItemAt(index).mediaId.startsWith("$folder/document/")) player.removeMediaItem(index)
-                            } }
-                        }, { id ->
-                            controller?.let { player -> for (index in player.mediaItemCount - 1 downTo 0) {
-                                if (player.getMediaItemAt(index).mediaId.toUri().host == id) player.removeMediaItem(index)
-                            } }
-                        }, { settings = false }, navScroll)
-                    } else LibraryContent(tracks, playlists, entries, tab, group, query, { query = it },
-                        { selected, selectedGroup -> tab = selected; group = selectedGroup }, scanning, hasPermission,
-                        requestPermission, importFiles, library::refresh, { createPlaylist = true }, ::play, { addTrack = it },
-                        playback.mediaId, playback.playing, { settings = true }, navScroll, searchRequest, { searchRequest = 0 },
-                        { playlist -> renamedPlaylist = playlist.name; renamePlaylist = playlist },
-                        { from, to -> group?.toLongOrNull()?.let { library.moveInPlaylist(it, from, to) } },
-                        availabilityFor)
+
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(colors.background)
+                    .testTag("lusound_root"),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(backdrop),
+                ) {
+                    MusicAtmosphere(artwork = null)
+                    AnimatedContent(
+                        targetState = if (showSearch) "search" else destination.key,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            (fadeIn(tween(200)) + slideInHorizontally(Motion.push()) { it / 8 }) togetherWith
+                                (fadeOut(tween(160)) + slideOutHorizontally(Motion.push()) { -it / 8 })
+                        },
+                        label = "root_navigation",
+                    ) { activeKey ->
+                        pageState.SaveableStateProvider(activeKey) {
+                            when (activeKey) {
+                                "search" -> SearchPlaceholderScreen(
+                                    navScroll = navScroll,
+                                    trackCount = tracks.size,
+                                )
+
+                                RootDestination.HOME.key -> DiscoverHomePlaceholderScreen(
+                                    navScroll = navScroll,
+                                    backdrop = backdrop,
+                                    activePluginName = plugins.firstOrNull { it.isEnabled && it.isPrimaryStreamSource }
+                                        ?.metadata?.name ?: plugins.firstOrNull { it.isEnabled }?.metadata?.name,
+                                    onOpenPlugins = {
+                                        showSearch = false
+                                        showPluginCenter = true
+                                        destination = RootDestination.SETTINGS
+                                    },
+                                )
+
+                                RootDestination.LIBRARY.key -> LibraryPlaceholderScreen(
+                                    navScroll = navScroll,
+                                    trackCount = tracks.size,
+                                    folderCount = folders.size,
+                                )
+
+                                RootDestination.SETTINGS.key -> SettingsPlaceholderScreen(
+                                    navScroll = navScroll,
+                                    folderCount = folders.size,
+                                    pluginCount = plugins.size,
+                                    showPluginCenter = showPluginCenter,
+                                    onTogglePluginCenter = { showPluginCenter = it },
+                                    cacheConfig = cacheConfig,
+                                    onToggleCache = { enabled ->
+                                        scope.launch {
+                                            store.setPlaybackCacheConfig(cacheConfig.copy(enabled = enabled))
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
-            }
-            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                ConvxNavigation(settings, { focus.clearFocus(); settings = it; navScroll.expand() }, { settings = false; group = null; tab = LibraryTab.SONGS; searchRequest++; navScroll.expand() },
-                    backdrop, navScroll, if (playback.mediaId != null) ({ ownsMorph ->
-                        MiniPlayer(playback, backdrop, { fullPlayer = true }, { controller?.let(::togglePlayback) },
-                            { controller?.seekToNextMediaItem() }, playerMotion, ownsMorph)
-                    }) else null)
-            }
-            SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding())
-            if (controller != null) PlayerOverlay(
-                controller = controller,
-                state = playback,
-                metadata = currentMetadata,
-                track = currentTrack,
-                retryMetadata = { playback.mediaId?.let(library::retryMetadata) },
-                equalizer = openEqualizer,
-                motion = playerMotion,
-                onAdjustOffset = currentTrack?.let { target -> { offsetMs -> library.setLyricsOffset(target, offsetMs) } },
-                onOpenEditor = currentTrack?.let { target -> { editMetadataTrack = target } },
-                availability = currentTrack?.let(availabilityFor),
-            )
-        }
-        editMetadataTrack?.let { target ->
-            val targetMetadata = metadata.firstOrNull {
-                it.uri == target.uri && it.fingerprint == app.lusound.metadata.metadataFingerprint(target)
-            }
-            MetadataEditorSheet(
-                track = target,
-                metadata = targetMetadata,
-                searchLyrics = library::searchLyricsCandidates,
-                searchCovers = library::searchCoverCandidates,
-                onSelectLyrics = { candidate -> library.selectLyricsCandidate(target, candidate) },
-                onSelectCover = { candidate -> library.selectCoverCandidate(target, candidate) },
-                onImportLyrics = { importManualLyrics(target) },
-                onImportCover = { importManualCover(target) },
-                onResetManualLyrics = { library.clearManualLyrics(target) },
-                onResetManualCover = { library.clearManualCover(target) },
-                close = { editMetadataTrack = null },
-            )
-        }
-        if (createPlaylist) MusicSheet(canDismiss = { true }, onDismissRequest = { createPlaylist = false }, title = { Text("新建歌单") },
-            text = { OutlinedTextField(playlistName, { playlistName = it }, Modifier.testTag("playlist_name"), label = { Text("名称") }, shape = MaterialTheme.shapes.medium, colors = musicFieldColors(), singleLine = true) },
-            confirmButton = { val complete = LocalMusicSheetComplete.current; TextButton({ library.createPlaylist(playlistName); if (playlistName.isNotBlank()) complete { createPlaylist = false; playlistName = "" } }, Modifier.testTag("save_playlist")) { Text("创建") } },
-            dismissButton = { val complete = LocalMusicSheetComplete.current; TextButton({ complete { createPlaylist = false } }) { Text("取消") } })
-        renamePlaylist?.let { playlist ->
-            MusicSheet(canDismiss = { true }, onDismissRequest = { renamePlaylist = null }, title = { Text("重命名歌单") },
-                text = { OutlinedTextField(renamedPlaylist, { renamedPlaylist = it }, Modifier.testTag("rename_playlist_name"), label = { Text("名称") }, shape = MaterialTheme.shapes.medium, colors = musicFieldColors(), singleLine = true) },
-                confirmButton = { val complete = LocalMusicSheetComplete.current; TextButton({ library.renamePlaylist(playlist.id, renamedPlaylist); if (renamedPlaylist.isNotBlank()) complete { renamePlaylist = null } }, Modifier.testTag("save_rename_playlist")) { Text("保存") } },
-                dismissButton = { val complete = LocalMusicSheetComplete.current; TextButton({ complete { renamePlaylist = null } }) { Text("取消") } })
-        }
-        addTrack?.let { track ->
-            MusicSheet(canDismiss = { true }, onDismissRequest = { addTrack = null }, title = { Text("添加到歌单") }, text = {
-                val complete = LocalMusicSheetComplete.current
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    TextButton({ controller?.let { it.addMediaItem(toMediaItem(track)); if (it.playbackState == androidx.media3.common.Player.STATE_IDLE) it.prepare() }; complete { addTrack = null } }, enabled = controller != null) { Text("加入播放队列") }
-                    playlists.filter { it.serverId == null }.forEach { playlist -> TextButton({ library.addToPlaylist(playlist.id, track.uri); complete { addTrack = null } }) { Text(playlist.name) } }
-                    if (playlists.none { it.serverId == null }) Text("请先在「歌单」分类中创建歌单。")
-                    if (tab == LibraryTab.PLAYLISTS && group != null && playlists.firstOrNull { it.id.toString() == group }?.serverId == null) TextButton({ library.removeFromPlaylist(requireNotNull(group).toLong(), track.uri); complete { addTrack = null } }) { Text("从当前歌单移除") }
+
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    ConvxNavigation(
+                        selected = destination,
+                        onSelect = { next ->
+                            focus.clearFocus()
+                            showSearch = false
+                            if (next != RootDestination.SETTINGS) showPluginCenter = false
+                            destination = next
+                            navScroll.expand()
+                        },
+                        onSearch = {
+                            focus.clearFocus()
+                            showSearch = true
+                            navScroll.expand()
+                        },
+                        backdrop = backdrop,
+                        scroll = navScroll,
+                    )
                 }
-            }, dismissButton = {}, confirmButton = { val complete = LocalMusicSheetComplete.current; TextButton({ complete { addTrack = null } }) { Text("关闭") } })
-        }
-    }
-}
-
-}
-
-
-@Composable
-fun ActionIcon(icon: ImageVector, label: String, tag: String, action: () -> Unit, enabled: Boolean = true) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.88f else 1f, Motion.press(), label = "control_press")
-    IconButton(action, Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.testTag(tag), enabled = enabled, interactionSource = interaction) { Icon(icon, label) }
-}
-
-/**
- * [modifier] defaults to plain [Modifier] as the Compose API guideline requires; the row's own
- * layout comes first inside, so a caller's modifier is applied on top of it. A playlist row passes
- * `weight(1f)` and its container already sets the minimum height.
- */
-@Composable
-fun TrackRow(track: Track, current: Boolean, playing: Boolean, play: () -> Unit, add: () -> Unit,
-    modifier: Modifier = Modifier, availability: OfflineAvailability? = null) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).then(modifier).clip(ContinuousRoundedRectangle(12.dp)).background(if (current) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-        .clickable(onClick = play).testTag("track_${track.uri}").padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            Artwork(track.artworkUri, Modifier.size(48.dp))
-            if (current) PlayingBars(playing, Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.3f)))
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-            Text(trackSubtitle(track, availability), maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-        }
-        ActionIcon(Icons.AutoMirrored.Rounded.PlaylistAdd, "添加到歌单", "add_${track.uri}", add)
-    }
-}
-
-/**
- * A track row inside a playlist detail page.
- *
- * [move] is null when the playlist is read-only (a server playlist, or any other list), and the
- * reorder controls are then absent rather than disabled — a control that exists but can never work is
- * worse than no control. Reorder tags carry [index] instead of the track URI because the same song
- * may deliberately sit at two positions of one playlist.
- */
-@Composable
-fun PlaylistEntryRow(track: Track, current: Boolean, playing: Boolean, index: Int, lastIndex: Int,
-    move: ((Int, Int) -> Unit)?, play: () -> Unit, add: () -> Unit, availability: OfflineAvailability? = null) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-        TrackRow(track, current, playing, play, add, Modifier.weight(1f), availability)
-        if (move != null) {
-            ActionIcon(Icons.Rounded.ArrowUpward, "上移 ${track.title}", "playlist_up_$index", { move(index, index - 1) }, index > 0)
-            ActionIcon(Icons.Rounded.ArrowDownward, "下移 ${track.title}", "playlist_down_$index", { move(index, index + 1) }, index < lastIndex)
+            }
         }
     }
 }
 
 @Composable
-fun Artwork(uri: String?, modifier: Modifier) {
-    Box(modifier.clip(ContinuousRoundedRectangle(12.dp)).background(Brush.linearGradient(listOf(Color(0xFF526486), Color(0xFF202A44), Color(0xFF8A7190)))), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.MusicNote, null, Modifier.fillMaxSize(0.4f), tint = Color.White.copy(alpha = 0.6f))
-        val context = LocalContext.current
-        val request = remember(uri, context) { ImageRequest.Builder(context).data(uri).crossfade(200).build() }
-        if (uri != null) AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+private fun DiscoverHomePlaceholderScreen(
+    navScroll: FloatingTabBarScrollConnection,
+    backdrop: Backdrop,
+    activePluginName: String?,
+    onOpenPlugins: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(navScroll)
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            Text("主页", style = MaterialTheme.typography.headlineLarge)
+        }
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glass(backdrop)
+                    .clickable(onClick = onOpenPlugins)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("active_source_capsule"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.Rounded.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = activePluginName ?: "未启用在线音源插件",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "点击前往插件中心管理 LX v2 与目录脚本",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item {
+            SettingsGroup {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("歌单广场", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Phase 3 将接入 5 大公开平台歌单广场与分享链接导入同步。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item { Spacer(Modifier.height(120.dp)) }
+    }
+}
+
+@Composable
+private fun LibraryPlaceholderScreen(
+    navScroll: FloatingTabBarScrollConnection,
+    trackCount: Int,
+    folderCount: Int,
+) {
+    val categories = listOf(
+        "最近添加",
+        "艺人",
+        "专辑",
+        "歌曲 ($trackCount)",
+        "无损与 CUE",
+        "我喜欢的音乐",
+        "我的歌单",
+        "播放历史",
+    )
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(navScroll)
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            Text("资料库", style = MaterialTheme.typography.headlineLarge)
+            Text(
+                "已同步授权目录：$folderCount 个 · 曲目：$trackCount 首",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        item {
+            SettingsGroup {
+                categories.forEachIndexed { index, label ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.LibraryMusic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(label, style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (index < categories.lastIndex) ConvxSettingsDivider()
+                }
+            }
+        }
+        item { Spacer(Modifier.height(120.dp)) }
+    }
+}
+
+@Composable
+private fun SettingsPlaceholderScreen(
+    navScroll: FloatingTabBarScrollConnection,
+    folderCount: Int,
+    pluginCount: Int,
+    showPluginCenter: Boolean,
+    onTogglePluginCenter: (Boolean) -> Unit,
+    cacheConfig: PlaybackCacheConfig,
+    onToggleCache: (Boolean) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(navScroll)
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            Text(if (showPluginCenter) "插件中心" else "设置", style = MaterialTheme.typography.headlineLarge)
+        }
+        item {
+            ConvxSettingsHeader("音源与插件")
+            SettingsGroup {
+                ConvxSettingsAction(
+                    icon = Icons.Rounded.Extension,
+                    title = "插件中心（已安装 $pluginCount 个）",
+                    tag = "settings_plugin_center",
+                    enabled = true,
+                    action = { onTogglePluginCenter(!showPluginCenter) },
+                )
+            }
+        }
+        item {
+            ConvxSettingsHeader("本地资料库")
+            SettingsGroup {
+                ConvxSettingsAction(
+                    icon = Icons.Rounded.Folder,
+                    title = "监控文件夹（已导入 $folderCount 个）",
+                    tag = "settings_watched_folders",
+                    enabled = true,
+                    action = {},
+                )
+            }
+        }
+        item {
+            ConvxSettingsHeader("播放缓存")
+            SettingsGroup {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("轻量 LRU 播放缓存", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "默认上限 ${cacheConfig.maxSizeMb} MB · 不提供离线下载",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    ConvxSettingsSwitch(
+                        checked = cacheConfig.enabled,
+                        onCheckedChange = onToggleCache,
+                        modifier = Modifier.testTag("settings_cache_switch"),
+                    )
+                }
+            }
+        }
+        item { Spacer(Modifier.height(120.dp)) }
+    }
+}
+
+@Composable
+private fun SearchPlaceholderScreen(
+    navScroll: FloatingTabBarScrollConnection,
+    trackCount: Int,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(navScroll)
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            Text("搜索", style = MaterialTheme.typography.headlineLarge)
+        }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp)),
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                label = { Text("本地曲库 ($trackCount) 与在线公开搜索") },
+                colors = musicFieldColors(),
+                singleLine = true,
+            )
+        }
+        item { Spacer(Modifier.height(120.dp)) }
     }
 }
