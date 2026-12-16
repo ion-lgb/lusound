@@ -128,6 +128,6 @@ sealed class PluginException(message: String, cause: Throwable? = null) : Except
     )
     class ScriptExecutionFailed(reason: String, cause: Throwable? = null) : PluginException("插件执行失败：$reason", cause)
     class InvalidStreamUrl(url: String) : PluginException("插件返回了无效音频地址：$url")
-    class NoActiveStreamSource : PluginException("未启用任何可用于解析在线歌曲的音源插件，请在插件中心导入并启用 LX 自定义源脚本。")
+    class NoActiveStreamSource : PluginException("请先在插件中心导入并启用音源插件")
     class RemoteUpdateFailed(reason: String, cause: Throwable? = null) : PluginException("远程更新音源失败：$reason", cause)
 }

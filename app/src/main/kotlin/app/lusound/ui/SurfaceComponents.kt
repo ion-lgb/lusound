@@ -19,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -29,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.lusound.plugins.ImageUrlNormalizer
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -111,34 +111,65 @@ fun musicFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
 
 @Composable
 fun Artwork(uri: String?, modifier: Modifier) {
+    val context = LocalContext.current
+    val resolvedUri = remember(uri) {
+        uri?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.startsWith("http", ignoreCase = true) || raw.startsWith("//")) {
+                ImageUrlNormalizer.normalizeImageUrl(raw) ?: raw
+            } else {
+                raw
+            }
+        }
+    }
     Box(
         modifier
             .clip(ContinuousRoundedRectangle(12.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF526486), Color(0xFF202A44), Color(0xFF8A7190)))),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.MusicNote, null, Modifier.fillMaxSize(0.4f), tint = Color.White.copy(alpha = 0.6f))
-        val context = LocalContext.current
-        val request = remember(uri, context) { ImageRequest.Builder(context).data(uri).crossfade(200).build() }
-        if (uri != null) AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Icon(
+            Icons.Rounded.MusicNote,
+            null,
+            Modifier.fillMaxSize(0.38f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+        )
+        val request = remember(resolvedUri, context) {
+            resolvedUri?.let { ImageRequest.Builder(context).data(it).crossfade(180).build() }
+        }
+        if (request != null) AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }
 
 @Composable
 fun PlayerCover(uri: String?, modifier: Modifier, radius: Dp) {
+    val context = LocalContext.current
+    val resolvedUri = remember(uri) {
+        uri?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.startsWith("http", ignoreCase = true) || raw.startsWith("//")) {
+                ImageUrlNormalizer.normalizeImageUrl(raw) ?: raw
+            } else {
+                raw
+            }
+        }
+    }
     Box(
         modifier
             .clip(RoundedCornerShape(radius))
-            .background(Brush.linearGradient(listOf(Color(0xFF526486), Color(0xFF202A44), Color(0xFF8A7190)))),
+            .background(Color.White.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.MusicNote, null, Modifier.fillMaxSize(0.4f), tint = Color.White.copy(alpha = 0.6f))
+        Icon(Icons.Rounded.MusicNote, null, Modifier.fillMaxSize(0.36f), tint = Color.White.copy(alpha = 0.5f))
         AnimatedContent(
-            targetState = uri,
+            targetState = resolvedUri,
             transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
             label = "playerCoverImage",
         ) { image ->
-            if (image != null) AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (image != null) {
+                val request = remember(image, context) {
+                    ImageRequest.Builder(context).data(image).crossfade(200).build()
+                }
+                AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
         }
     }
 }

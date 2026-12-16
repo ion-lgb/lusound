@@ -109,10 +109,12 @@ fun wordFillFraction(word: LyricWord, timeSec: Double): Float {
 fun FullPlayerScreen(
     controller: MediaController,
     currentTrack: Track?,
+    resolvedArtworkUrl: String? = null,
     qualityPreference: QualityPreference,
     resolvedStream: ResolvedAudioStream?,
     equalizerState: EqualizerState,
     spectrumBands: List<Float>,
+    onNeedCover: (Track) -> Unit = {},
     onCollapse: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onLoadLyrics: suspend (Track) -> LyricDocument,
@@ -196,7 +198,14 @@ fun FullPlayerScreen(
         }
     }
 
-    val aura = rememberAlbumAura(artworkUri)
+    LaunchedEffect(currentTrack?.id, resolvedArtworkUrl) {
+        if (currentTrack != null && artworkUri.isNullOrBlank() && resolvedArtworkUrl.isNullOrBlank()) {
+            onNeedCover(currentTrack)
+        }
+    }
+
+    val effectiveArtwork = artworkUri?.takeIf { it.isNotBlank() } ?: resolvedArtworkUrl
+    val aura = rememberAlbumAura(effectiveArtwork)
 
     Box(
         modifier = Modifier
@@ -234,11 +243,11 @@ fun FullPlayerScreen(
 
                     val qualityBadge = when {
                         resolvedStream != null -> resolvedStream.quality.shortBadge
-                        currentTrack != null -> currentTrack.primaryQualityBadge.ifEmpty {
-                            currentTrack.formatInfo.detailedLabel.ifEmpty {
-                                if (currentTrack.isRemote) qualityPreference.preferredQuality.shortBadge else "本地音轨"
-                            }
+                        currentTrack != null && currentTrack.isRemote -> {
+                            currentTrack.availableQualities.maxByOrNull { it.rank }?.shortBadge
+                                ?: qualityPreference.preferredQuality.shortBadge
                         }
+                        currentTrack != null -> currentTrack.formatInfo.detailedLabel.ifEmpty { "本地音轨" }
                         else -> qualityPreference.preferredQuality.shortBadge
                     }
                     Text(
@@ -299,9 +308,9 @@ fun FullPlayerScreen(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             PlayerCover(
-                                uri = artworkUri,
-                                modifier = Modifier.size(252.dp),
-                                radius = 20.dp,
+                                uri = effectiveArtwork,
+                                modifier = Modifier.size(268.dp),
+                                radius = 22.dp,
                             )
                             Spacer(Modifier.height(22.dp))
                             Text(

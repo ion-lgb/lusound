@@ -31,12 +31,14 @@ import app.lusound.core.model.Track
 import app.lusound.core.model.WatchedFolder
 import app.lusound.playback.PlaybackRestoration
 import app.lusound.playback.PlaybackRestorationSnapshot
+import app.lusound.plugins.ImageUrlNormalizer
 import app.lusound.plugins.LxPlatformInfo
 import app.lusound.plugins.LxPlaylistTags
 import app.lusound.plugins.fetchPlaylistDetail
 import app.lusound.plugins.fetchPlaylists
 import app.lusound.plugins.resolveAndFetchPlaylist
 import java.io.IOException
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Job
@@ -50,7 +52,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 data class AggregatedSearchResult(
     val localTracks: List<Track>,
@@ -108,6 +113,11 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
 
     private val _playlistSyncBusy = MutableStateFlow(false)
     val playlistSyncBusy: StateFlow<Boolean> = _playlistSyncBusy.asStateFlow()
+
+    private val _resolvedCoverUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    val resolvedCoverUrls: StateFlow<Map<String, String>> = _resolvedCoverUrls.asStateFlow()
+    private val coverRequestsInFlight = Collections.synchronizedSet(mutableSetOf<String>())
+    private val coverSemaphore = Semaphore(4)
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -749,6 +759,33 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
 
     fun findTrackById(trackId: String): Track? =
         playbackHub.lookupTrackSync(trackId) ?: allTracks.value.firstOrNull { it.id == trackId }
+
+    fun effectiveArtworkUrl(track: Track): String? =
+        track.artworkPath ?: ImageUrlNormalizer.normalizeImageUrl(track.artworkUrl) ?: _resolvedCoverUrls.value[track.id]
+
+    fun ensureTrackCover(track: Track) {
+        if (!track.isRemote || !track.artworkPath.isNullOrBlank() || !track.artworkUrl.isNullOrBlank()) return
+        if (_resolvedCoverUrls.value.containsKey(track.id)) return
+        if (!coverRequestsInFlight.add(track.id)) return
+        viewModelScope.launch {
+            try {
+                val fetched = coverSemaphore.withPermit {
+                    catalogProvider.fetchCoverUrl(track)
+                }
+                val normalized = ImageUrlNormalizer.normalizeImageUrl(fetched)
+                if (normalized != null) {
+                    _resolvedCoverUrls.update { current ->
+                        if (current[track.id] == normalized) current else current + (track.id to normalized)
+                    }
+                    playbackHub.registerTracks(listOf(track.copy(artworkUrl = normalized)))
+                }
+            } catch (_: Exception) {
+                // Best-effort cover lookup; will be retried on subsequent views if still absent.
+            } finally {
+                coverRequestsInFlight.remove(track.id)
+            }
+        }
+    }
 
     private fun runPluginAction(fallbackMessage: String, block: suspend () -> Unit) {
         viewModelScope.launch {

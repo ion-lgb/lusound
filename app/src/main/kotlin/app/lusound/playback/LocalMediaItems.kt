@@ -6,6 +6,7 @@ import androidx.media3.common.MediaMetadata
 import app.lusound.core.model.QualityPreference
 import app.lusound.core.model.Track
 import app.lusound.core.model.TrackSourceKind
+import app.lusound.plugins.ImageUrlNormalizer
 import java.io.File
 
 /**
@@ -19,7 +20,8 @@ fun toMediaItem(
     track: Track,
     qualityPreference: QualityPreference = QualityPreference(),
 ): MediaItem {
-    val artworkUri = track.artworkPath?.let { File(it).toUri() } ?: track.artworkUrl?.toUri()
+    val artworkUri = track.artworkPath?.let { File(it).toUri() }
+        ?: ImageUrlNormalizer.normalizeImageUrl(track.artworkUrl)?.toUri()
     val builder = MediaItem.Builder()
         .setMediaId(track.id)
         .setMediaMetadata(

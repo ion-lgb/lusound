@@ -106,14 +106,7 @@ fun PluginCenterScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回设置")
                 }
-                Column(Modifier.weight(1f)) {
-                    Text("插件中心", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "支持 LX 自定义音源与 Sonora 目录扩展（QuickJS 沙盒）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text("插件中心", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
             }
             if (busy) {
                 Spacer(Modifier.height(8.dp))
@@ -165,7 +158,7 @@ fun PluginCenterScreen(
             SettingsGroup {
                 ConvxSettingsAction(
                     icon = Icons.Rounded.Add,
-                    title = "从本地选择 .js 脚本",
+                    title = "从本地文件导入",
                     tag = "plugin_import_local",
                     enabled = !busy,
                     action = onPickLocalScript,
@@ -173,7 +166,7 @@ fun PluginCenterScreen(
                 ConvxSettingsDivider()
                 ConvxSettingsAction(
                     icon = Icons.Rounded.Link,
-                    title = "从 URL 导入脚本",
+                    title = "从链接导入",
                     tag = "plugin_import_url",
                     enabled = !busy,
                     action = {
@@ -185,7 +178,7 @@ fun PluginCenterScreen(
                 ConvxSettingsDivider()
                 ConvxSettingsAction(
                     icon = Icons.Rounded.Extension,
-                    title = "导入示例插件（示范音源 + 目录搜索）",
+                    title = "安装示例插件",
                     tag = "plugin_import_samples",
                     enabled = !busy,
                     action = onImportSamples,
@@ -206,9 +199,9 @@ fun PluginCenterScreen(
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("尚未安装任何插件", style = MaterialTheme.typography.titleMedium)
+                        Text("暂无已安装插件", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "可通过上方本地 .js 文件、URL 链接或示例插件导入，在独立 QuickJS 沙盒中运行。",
+                            "导入插件后可在此管理启用状态与主音源",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -263,7 +256,7 @@ fun PluginCenterScreen(
                             .testTag("plugin_url_input"),
                     )
                     Text(
-                        "仅允许 http/https 链接；若目标返回网页而非脚本文本，将提示在浏览器打开。",
+                        "支持 http / https 插件脚本链接",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -344,17 +337,14 @@ private fun PluginRecordCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        PluginBadge(
-                            text = if (record.kind == PluginKind.LX_CUSTOM_SOURCE) "LX 音源" else "目录扩展",
-                            highlighted = false,
-                        )
                         if (record.isPrimaryStreamSource) {
                             PluginBadge(text = "主音源", highlighted = true)
                         }
                     }
+                    val kindLabel = if (record.kind == PluginKind.LX_CUSTOM_SOURCE) "音源脚本" else "目录扩展"
                     val authorPart = record.metadata.author.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                     Text(
-                        "v${record.metadata.version}$authorPart",
+                        "$kindLabel · v${record.metadata.version}$authorPart",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -380,9 +370,7 @@ private fun PluginRecordCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     record.capabilities.forEach { cap ->
-                        val qualities = cap.qualities.joinToString("/") { it.rawValue }
-                        val label = if (qualities.isNotEmpty()) "${cap.displayName} ($qualities)" else cap.displayName
-                        PluginBadge(text = label, highlighted = false)
+                        PluginBadge(text = cap.displayName, highlighted = false)
                     }
                 }
             }

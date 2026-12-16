@@ -879,7 +879,7 @@ class LxPlatformCatalogProvider(
     }
 
     internal fun upgradeToHttps(raw: String): String =
-        if (raw.startsWith("http://", ignoreCase = true)) "https://${raw.drop(7)}" else raw
+        ImageUrlNormalizer.normalizeImageUrl(raw).orEmpty()
 
     internal fun stripBracketSuffixes(title: String): String {
         val trimmed = title.trim()

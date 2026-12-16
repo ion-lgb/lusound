@@ -29,13 +29,14 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,6 +76,8 @@ fun DiscoverHomeScreen(
     detailLoading: Boolean,
     syncBusy: Boolean,
     currentTrackId: String?,
+    resolvedCoverUrls: Map<String, String> = emptyMap(),
+    onNeedCover: (Track) -> Unit = {},
     onOpenPlugins: () -> Unit,
     onSelectPlatform: (String) -> Unit,
     onSelectTag: (String) -> Unit,
@@ -107,6 +110,8 @@ fun DiscoverHomeScreen(
             loading = detailLoading,
             syncBusy = syncBusy,
             currentTrackId = currentTrackId,
+            resolvedCoverUrls = resolvedCoverUrls,
+            onNeedCover = onNeedCover,
             onBack = onClosePlaylist,
             onImportAndSync = { onImportPlaylist(selectedPlaylistDetail, true) },
             onPlayTrack = onPlayTrack,
@@ -122,48 +127,58 @@ fun DiscoverHomeScreen(
                 .statusBarsPadding()
                 .padding(horizontal = 20.dp)
                 .testTag("discover_home_screen"),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("主页", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
-                    OutlinedButton(
-                        onClick = { showImportDialog = true },
-                        modifier = Modifier.testTag("home_import_playlist"),
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (activePluginName != null) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenPlugins)
+                            .testTag("active_source_capsule"),
                     ) {
-                        Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.padding(start = 4.dp))
-                        Text("导入歌单")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Extension,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = if (activePluginName != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            Text(
+                                text = activePluginName ?: "音源设置",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .softPanel()
-                        .clickable(onClick = onOpenPlugins)
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("active_source_capsule"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Rounded.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = activePluginName ?: "未启用在线音源插件",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "点击前往插件中心管理 LX v2 与目录脚本",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    FilledTonalIconButton(
+                        onClick = { showImportDialog = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("home_import_playlist"),
+                    ) {
+                        Icon(Icons.Rounded.AddLink, contentDescription = "导入歌单", modifier = Modifier.size(19.dp))
                     }
                 }
             }
@@ -221,16 +236,16 @@ fun DiscoverHomeScreen(
                                 .padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("歌单广场", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("暂无歌单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "暂无歌单数据或网络不可达。可通过右上角「导入歌单」粘贴分享链接，或稍后重试。",
+                                "请检查网络或切换平台重试",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             TextButton(onClick = onRefresh) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null)
                                 Spacer(Modifier.padding(start = 4.dp))
-                                Text("重新加载")
+                                Text("刷新")
                             }
                         }
                     }
@@ -279,13 +294,13 @@ fun DiscoverHomeScreen(
         MusicSheet(
             canDismiss = { !syncBusy },
             onDismissRequest = { showImportDialog = false },
-            title = { Text("导入外部歌单") },
+            title = { Text("导入歌单") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = shareInput,
                         onValueChange = { shareInput = it },
-                        label = { Text("粘贴分享链接、短链、wy:123456 或歌单 ID") },
+                        label = { Text("歌单链接或 ID") },
                         colors = musicFieldColors(),
                         singleLine = false,
                         maxLines = 3,
@@ -294,7 +309,7 @@ fun DiscoverHomeScreen(
                             .testTag("import_playlist_input"),
                     )
                     Text(
-                        "纯数字 ID 时可指定所属平台（留空将从链接自动识别）：",
+                        "指定平台（可选）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -315,9 +330,9 @@ fun DiscoverHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("开启自动同步", style = MaterialTheme.typography.titleSmall)
+                            Text("自动同步", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "写入本地资料库并记录来源链接，支持一键增量更新曲目",
+                                "保留来源以便后续更新",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -407,13 +422,15 @@ private fun DiscoverPlaylistCard(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
         )
-        Text(
-            "${LxPlatformInfo.displayName(playlist.sourceKey)} · ${playlist.creator}",
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (playlist.creator.isNotBlank()) {
+            Text(
+                playlist.creator,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -424,6 +441,8 @@ private fun RemotePlaylistDetailView(
     loading: Boolean,
     syncBusy: Boolean,
     currentTrackId: String?,
+    resolvedCoverUrls: Map<String, String>,
+    onNeedCover: (Track) -> Unit,
     onBack: () -> Unit,
     onImportAndSync: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
@@ -507,11 +526,14 @@ private fun RemotePlaylistDetailView(
         }
 
         items(detail.tracks.indices.toList(), key = { "${detail.tracks[it].id}:$it" }) { index ->
+            val track = detail.tracks[index]
             TrackListRow(
-                track = detail.tracks[index],
-                current = detail.tracks[index].id == currentTrackId,
+                track = track,
+                current = track.id == currentTrackId,
                 onPlay = { onPlayTrack(detail.tracks, index) },
-                onToggleFavorite = { onToggleFavorite(detail.tracks[index]) },
+                onToggleFavorite = { onToggleFavorite(track) },
+                resolvedCoverUrl = resolvedCoverUrls[track.id],
+                onNeedCover = onNeedCover,
             )
         }
 

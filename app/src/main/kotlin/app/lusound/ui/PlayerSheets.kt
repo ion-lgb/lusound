@@ -73,7 +73,7 @@ fun QualitySwitchSheet(
     MusicSheet(
         canDismiss = { true },
         onDismissRequest = onDismiss,
-        title = { Text("音质与音频规格") },
+        title = { Text("音质") },
         text = {
             val complete = LocalMusicSheetComplete.current
             Column(
@@ -92,16 +92,11 @@ fun QualitySwitchSheet(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("本地音频无损直通", style = MaterialTheme.typography.titleMedium)
+                            Text("本地原声", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 info.detailedLabel.ifEmpty { track.codec.orEmpty().uppercase(Locale.US).ifEmpty { "本地文件" } },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                "通过 Media3 管线原生解码与输出，不经过重采样有损压缩。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -118,9 +113,9 @@ fun QualitySwitchSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("不支持时自动降级", style = MaterialTheme.typography.titleSmall)
+                            Text("自动适配音质", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "不可用或返回空链接时顺延尝试次高档位",
+                                "不可用时自动切换其他档位",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -194,7 +189,7 @@ fun EqualizerSheet(
     MusicSheet(
         canDismiss = { true },
         onDismissRequest = onDismiss,
-        title = { Text("10 段参数均衡器") },
+        title = { Text("均衡器") },
         text = {
             Column(
                 modifier = Modifier
@@ -208,14 +203,7 @@ fun EqualizerSheet(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("启用均衡器", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "RBJ 二阶 IIR 级联滤波器（32Hz–16kHz）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text("均衡器", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     ConvxSettingsSwitch(
                         checked = state.enabled,
                         onCheckedChange = onToggleEnabled,

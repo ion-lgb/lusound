@@ -120,7 +120,7 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val bitmapDataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.http))
+        val bitmapDataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.imageHttp))
         val bitmapLoader = DataSourceBitmapLoader(
             DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(),
             bitmapDataSourceFactory,

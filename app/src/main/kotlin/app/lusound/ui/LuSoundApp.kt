@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Favorite
@@ -61,7 +61,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -106,6 +105,7 @@ import app.lusound.library.LocalLibraryViewModel
 import app.lusound.library.ManagedFolder
 import app.lusound.library.SafScanProgress
 import app.lusound.playback.toMediaItem
+import app.lusound.plugins.ImageUrlNormalizer
 import app.lusound.plugins.LxPlatformInfo
 import com.convx.music.ui.component.backdrop.Backdrop
 import com.convx.music.ui.component.backdrop.backdrops.layerBackdrop
@@ -191,6 +191,7 @@ fun LuSoundApp(
             val equalizerState by library.equalizerState.collectAsStateWithLifecycle()
             val spectrumBands by library.spectrumBands.collectAsStateWithLifecycle()
             val resolvedStreams by library.resolvedStreams.collectAsStateWithLifecycle()
+            val resolvedCoverUrls by library.resolvedCoverUrls.collectAsStateWithLifecycle()
             val cacheUsageBytes by library.cacheUsageBytes.collectAsStateWithLifecycle()
             val scanning by library.scanning.collectAsStateWithLifecycle()
             val scanProgress by library.scanProgress.collectAsStateWithLifecycle()
@@ -265,14 +266,19 @@ fun LuSoundApp(
 
             fun playQueue(queue: List<Track>, startIndex: Int) {
                 if (startIndex !in queue.indices) return
-                val target = queue[startIndex]
+                val hydratedQueue = queue.map { track ->
+                    val fallbackUrl = if (track.artworkUrl.isNullOrBlank()) resolvedCoverUrls[track.id] else null
+                    if (fallbackUrl != null) track.copy(artworkUrl = fallbackUrl) else track
+                }
+                val target = hydratedQueue[startIndex]
                 val player = controller
                 if (player == null) {
                     library.reportError("播放服务尚未连接，请稍后重试。")
                     return
                 }
-                library.prepareQueueForPlayback(queue)
-                val items = queue.map { toMediaItem(it, qualityPreference) }
+                library.prepareQueueForPlayback(hydratedQueue)
+                library.ensureTrackCover(target)
+                val items = hydratedQueue.map { toMediaItem(it, qualityPreference) }
                 player.setMediaItems(items, startIndex, 0L)
                 player.prepare()
                 player.play()
@@ -302,6 +308,22 @@ fun LuSoundApp(
                 }
             }
 
+            val activeMiniTrack = miniState.mediaId?.let { id ->
+                allTracks.firstOrNull { it.id == id } ?: library.findTrackById(id)
+            }
+            val effectiveMiniArtwork = miniState.artwork?.takeIf { it.isNotBlank() }
+                ?.let(ImageUrlNormalizer::normalizeImageUrl)
+                ?: activeMiniTrack?.let { t ->
+                    t.artworkPath ?: ImageUrlNormalizer.normalizeImageUrl(t.artworkUrl) ?: resolvedCoverUrls[t.id]
+                }
+                ?: miniState.mediaId?.let { resolvedCoverUrls[it] }
+
+            LaunchedEffect(activeMiniTrack?.id, effectiveMiniArtwork) {
+                if (effectiveMiniArtwork == null && activeMiniTrack != null) {
+                    library.ensureTrackCover(activeMiniTrack)
+                }
+            }
+
             Box(
                 Modifier
                     .fillMaxSize()
@@ -313,7 +335,7 @@ fun LuSoundApp(
                         .fillMaxSize()
                         .layerBackdrop(backdrop),
                 ) {
-                    MusicAtmosphere(artwork = miniState.artwork)
+                    MusicAtmosphere(artwork = effectiveMiniArtwork)
                     AnimatedContent(
                         targetState = if (showSearch) "search" else destination.key,
                         modifier = Modifier.fillMaxSize(),
@@ -329,6 +351,8 @@ fun LuSoundApp(
                                     navScroll = navScroll,
                                     library = library,
                                     currentTrackId = miniState.mediaId,
+                                    resolvedCoverUrls = resolvedCoverUrls,
+                                    onNeedCover = library::ensureTrackCover,
                                     onPlay = { list, index -> playQueue(list, index) },
                                     onToggleFavorite = library::toggleFavorite,
                                 )
@@ -346,6 +370,8 @@ fun LuSoundApp(
                                     detailLoading = remotePlaylistLoading,
                                     syncBusy = playlistSyncBusy,
                                     currentTrackId = miniState.mediaId,
+                                    resolvedCoverUrls = resolvedCoverUrls,
+                                    onNeedCover = library::ensureTrackCover,
                                     onOpenPlugins = {
                                         showSearch = false
                                         showPluginCenter = true
@@ -386,6 +412,8 @@ fun LuSoundApp(
                                     selectedCategoryKey = selectedCategoryKey,
                                     selectedGroup = selectedGroup,
                                     currentTrackId = miniState.mediaId,
+                                    resolvedCoverUrls = resolvedCoverUrls,
+                                    onNeedCover = library::ensureTrackCover,
                                     onSelectCategory = {
                                         selectedCategoryKey = it?.key
                                         selectedGroup = null
@@ -483,11 +511,9 @@ fun LuSoundApp(
                         scroll = navScroll,
                         accessory = if (miniState.mediaId != null) {
                             { _ ->
-                                val resolvedQuality = miniState.mediaId?.let { resolvedStreams[it]?.quality }
                                 CompactMiniPlayer(
                                     snapshot = miniState,
-                                    resolvedQuality = resolvedQuality,
-                                    spectrumBands = spectrumBands,
+                                    artworkUri = effectiveMiniArtwork,
                                     onExpand = { showFullPlayer = true },
                                     onTogglePlay = {
                                         controller?.let {
@@ -516,10 +542,12 @@ fun LuSoundApp(
                         FullPlayerScreen(
                             controller = activeController,
                             currentTrack = activeTrack,
+                            resolvedArtworkUrl = effectiveMiniArtwork,
                             qualityPreference = qualityPreference,
                             resolvedStream = miniState.mediaId?.let { resolvedStreams[it] },
                             equalizerState = equalizerState,
                             spectrumBands = spectrumBands,
+                            onNeedCover = library::ensureTrackCover,
                             onCollapse = { showFullPlayer = false },
                             onToggleFavorite = library::toggleFavorite,
                             onLoadLyrics = library::loadLyrics,
@@ -592,8 +620,7 @@ fun LuSoundApp(
 @Composable
 private fun CompactMiniPlayer(
     snapshot: MiniPlayerSnapshot,
-    resolvedQuality: AudioQuality?,
-    spectrumBands: List<Float>,
+    artworkUri: String?,
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -607,24 +634,15 @@ private fun CompactMiniPlayer(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Artwork(snapshot.artwork, Modifier.size(36.dp))
-        Column(Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    snapshot.title.ifEmpty { "正在播放" },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (resolvedQuality != null) {
-                    RowBadge(resolvedQuality.shortBadge)
-                }
-            }
+        Artwork(artworkUri, Modifier.size(38.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                snapshot.title.ifEmpty { "正在播放" },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
             if (snapshot.artist.isNotEmpty()) {
                 Text(
                     snapshot.artist,
@@ -635,41 +653,14 @@ private fun CompactMiniPlayer(
                 )
             }
         }
-        if (snapshot.playing && spectrumBands.isNotEmpty()) {
-            MiniSpectrumBarRow(spectrumBands, Modifier.height(18.dp))
-        }
-        IconButton(onClick = onTogglePlay, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
             Icon(
                 if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (snapshot.playing) "暂停" else "播放",
             )
         }
-        IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
             Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
-        }
-    }
-}
-
-@Composable
-private fun MiniSpectrumBarRow(bands: List<Float>, modifier: Modifier = Modifier) {
-    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        val sampleCount = 8
-        val step = (bands.size / sampleCount).coerceAtLeast(1)
-        for (i in 0 until sampleCount) {
-            val idx = (i * step).coerceIn(0, bands.lastIndex)
-            val level = bands[idx].coerceIn(0.12f, 1f)
-            Box(
-                Modifier
-                    .width(2.dp)
-                    .height((4f + level * 14f).dp)
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(barColor),
-            )
         }
     }
 }
@@ -690,6 +681,8 @@ private fun LibraryScreen(
     selectedCategoryKey: String?,
     selectedGroup: String?,
     currentTrackId: String?,
+    resolvedCoverUrls: Map<String, String> = emptyMap(),
+    onNeedCover: (Track) -> Unit = {},
     onSelectCategory: (LibraryCategory?) -> Unit,
     onSelectGroup: (String?) -> Unit,
     onSelectPlaylist: (Playlist?) -> Unit,
@@ -735,18 +728,17 @@ private fun LibraryScreen(
                     )
                     if (activeCategory == null) {
                         Text(
-                            "授权目录 $folderCount 个 · 曲目 ${tracks.size} 首",
+                            "${tracks.size} 首歌曲",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else if (selectedPlaylist != null) {
-                        val syncText = if (selectedPlaylist.isRemoteSynced) {
-                            " · ${LxPlatformInfo.displayName(selectedPlaylist.remoteSourceKey.orEmpty())} · 远端同步"
-                        } else {
-                            ""
-                        }
+                        val platform = selectedPlaylist.remoteSourceKey
+                            ?.takeIf { selectedPlaylist.isRemoteSynced && it.isNotBlank() }
+                            ?.let { " · ${LxPlatformInfo.displayName(it)}" }
+                            .orEmpty()
                         Text(
-                            "${selectedPlaylistTracks.size} 首歌曲$syncText",
+                            "${selectedPlaylistTracks.size} 首歌曲$platform",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -829,9 +821,9 @@ private fun LibraryScreen(
                         ) {
                             Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Column(Modifier.weight(1f)) {
-                                Text("添加本地音乐文件夹", style = MaterialTheme.typography.titleMedium)
+                                Text("添加本地音乐", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "支持 FLAC / ALAC / WAV / MP3 与 CUE 分轨、旁置 .lrc 歌词",
+                                    "选择文件夹以导入歌曲",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -855,11 +847,14 @@ private fun LibraryScreen(
                     } else {
                         val filtered = tracks.filter { it.artist == selectedGroup }
                         items(filtered.indices.toList(), key = { filtered[it].id }) { index ->
+                            val track = filtered[index]
                             TrackListRow(
-                                track = filtered[index],
-                                current = filtered[index].id == currentTrackId,
+                                track = track,
+                                current = track.id == currentTrackId,
+                                resolvedCoverUrl = resolvedCoverUrls[track.id],
+                                onNeedCover = onNeedCover,
                                 onPlay = { onPlay(filtered, index) },
-                                onToggleFavorite = { onToggleFavorite(filtered[index]) },
+                                onToggleFavorite = { onToggleFavorite(track) },
                             )
                         }
                     }
@@ -870,10 +865,13 @@ private fun LibraryScreen(
                         val grouped = tracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                         items(grouped.keys.toList(), key = { "album:$it" }) { album ->
                             val sample = grouped[album]?.firstOrNull()
+                            val sampleArt = sample?.let { t ->
+                                t.artworkPath ?: ImageUrlNormalizer.normalizeImageUrl(t.artworkUrl) ?: resolvedCoverUrls[t.id]
+                            }
                             GroupRow(
                                 title = album,
                                 subtitle = "${sample?.effectiveAlbumArtist.orEmpty()} · ${grouped[album]?.size ?: 0} 首",
-                                artwork = sample?.artworkPath ?: sample?.artworkUrl,
+                                artwork = sampleArt,
                                 onClick = { onSelectGroup(album) },
                             )
                         }
@@ -882,11 +880,14 @@ private fun LibraryScreen(
                             .filter { it.album == selectedGroup }
                             .sortedWith(compareBy({ it.discNumber ?: 0 }, { it.trackNumber ?: Int.MAX_VALUE }, { it.title }))
                         items(filtered.indices.toList(), key = { filtered[it].id }) { index ->
+                            val track = filtered[index]
                             TrackListRow(
-                                track = filtered[index],
-                                current = filtered[index].id == currentTrackId,
+                                track = track,
+                                current = track.id == currentTrackId,
+                                resolvedCoverUrl = resolvedCoverUrls[track.id],
+                                onNeedCover = onNeedCover,
                                 onPlay = { onPlay(filtered, index) },
-                                onToggleFavorite = { onToggleFavorite(filtered[index]) },
+                                onToggleFavorite = { onToggleFavorite(track) },
                             )
                         }
                     }
@@ -913,13 +914,12 @@ private fun LibraryScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        val syncTag = if (playlist.isRemoteSynced) {
-                                            " · ${LxPlatformInfo.displayName(playlist.remoteSourceKey.orEmpty())} · 远端同步"
-                                        } else {
-                                            ""
-                                        }
+                                        val platform = playlist.remoteSourceKey
+                                            ?.takeIf { playlist.isRemoteSynced && it.isNotBlank() }
+                                            ?.let { " · ${LxPlatformInfo.displayName(it)}" }
+                                            .orEmpty()
                                         Text(
-                                            "${playlist.trackCount} 首歌曲$syncTag",
+                                            "${playlist.trackCount} 首歌曲$platform",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -945,11 +945,14 @@ private fun LibraryScreen(
                             item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                         }
                         items(selectedPlaylistTracks.indices.toList(), key = { "pl:${selectedPlaylistTracks[it].id}:$it" }) { index ->
+                            val track = selectedPlaylistTracks[index]
                             TrackListRow(
-                                track = selectedPlaylistTracks[index],
-                                current = selectedPlaylistTracks[index].id == currentTrackId,
+                                track = track,
+                                current = track.id == currentTrackId,
+                                resolvedCoverUrl = resolvedCoverUrls[track.id],
+                                onNeedCover = onNeedCover,
                                 onPlay = { onPlay(selectedPlaylistTracks, index) },
-                                onToggleFavorite = { onToggleFavorite(selectedPlaylistTracks[index]) },
+                                onToggleFavorite = { onToggleFavorite(track) },
                             )
                         }
                     }
@@ -970,18 +973,21 @@ private fun LibraryScreen(
                         LibraryCategory.HISTORY -> historyTracks
                     }
                     items(list.indices.toList(), key = { "${activeCategory.key}:${list[it].id}:$it" }) { index ->
+                        val track = list[index]
                         TrackListRow(
-                            track = list[index],
-                            current = list[index].id == currentTrackId,
+                            track = track,
+                            current = track.id == currentTrackId,
+                            resolvedCoverUrl = resolvedCoverUrls[track.id],
+                            onNeedCover = onNeedCover,
                             onPlay = { onPlay(list, index) },
-                            onToggleFavorite = { onToggleFavorite(list[index]) },
+                            onToggleFavorite = { onToggleFavorite(track) },
                         )
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(120.dp)) }
+        item { Spacer(Modifier.height(140.dp)) }
     }
 }
 
@@ -1016,8 +1022,17 @@ internal fun TrackListRow(
     current: Boolean,
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
+    resolvedCoverUrl: String? = null,
+    onNeedCover: ((Track) -> Unit)? = null,
 ) {
-    val artwork = track.artworkPath ?: track.artworkUrl
+    val artwork = track.artworkPath
+        ?: ImageUrlNormalizer.normalizeImageUrl(track.artworkUrl)
+        ?: resolvedCoverUrl
+    if (artwork == null && track.isRemote && onNeedCover != null) {
+        LaunchedEffect(track.id) {
+            onNeedCover(track)
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1027,13 +1042,13 @@ internal fun TrackListRow(
                 else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
             )
             .clickable(onClick = onPlay)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("track_${track.id}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Artwork(artwork, Modifier.size(46.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Artwork(artwork, Modifier.size(48.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1044,24 +1059,22 @@ internal fun TrackListRow(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
+                    color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (track.isRemote) {
-                    RowBadge(LxPlatformInfo.displayName(track.sourceKey))
-                } else if (track.sourceKind == TrackSourceKind.CUE) {
-                    RowBadge("CUE")
+                val badge = when {
+                    track.sourceKind == TrackSourceKind.CUE -> "CUE"
+                    track.primaryQualityBadge in setOf("FLAC", "Hi-Res", "母带", "SQ", "HR", "DSD") ->
+                        track.primaryQualityBadge
+                    else -> ""
                 }
-                val qualityBadge = track.primaryQualityBadge
-                if (qualityBadge.isNotEmpty()) {
-                    RowBadge(qualityBadge)
+                if (badge.isNotEmpty()) {
+                    RowBadge(badge)
                 }
             }
-            val detail = track.formatInfo.detailedLabel
             val metaParts = buildList {
-                add(track.artist)
-                if (track.album.isNotEmpty()) add(track.album)
-                if (detail.isNotEmpty()) add(detail)
-                if (track.durationSec > 0.0) add(track.displayDuration)
+                if (track.artist.isNotBlank()) add(track.artist)
+                if (track.album.isNotBlank() && track.album != "未知专辑") add(track.album)
             }
             Text(
                 metaParts.joinToString(" · "),
@@ -1086,11 +1099,11 @@ private fun RowBadge(label: String) {
     Text(
         text = label,
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
 
@@ -1122,7 +1135,7 @@ private fun SettingsScreen(
     onToggleCache: (Boolean) -> Unit,
     onClearCache: () -> Unit,
 ) {
-    var expandEqBands by rememberSaveable { mutableStateOf(false) }
+    var showEqSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -1137,11 +1150,11 @@ private fun SettingsScreen(
             Text("设置", style = MaterialTheme.typography.headlineLarge)
         }
         item {
-            ConvxSettingsHeader("音源与插件")
+            ConvxSettingsHeader("音源")
             SettingsGroup {
                 ConvxSettingsAction(
                     icon = Icons.Rounded.Extension,
-                    title = "插件中心（已安装 $pluginCount 个）",
+                    title = if (pluginCount > 0) "插件中心（$pluginCount）" else "插件中心",
                     tag = "settings_plugin_center",
                     enabled = true,
                     action = onOpenPluginCenter,
@@ -1149,11 +1162,11 @@ private fun SettingsScreen(
             }
         }
         item {
-            ConvxSettingsHeader("本地资料库与监控文件夹")
+            ConvxSettingsHeader("本地音乐")
             SettingsGroup {
                 ConvxSettingsAction(
                     icon = Icons.Rounded.Folder,
-                    title = "添加监控文件夹（支持 CUE / .lrc）",
+                    title = "添加音乐文件夹",
                     tag = "settings_add_folder",
                     enabled = true,
                     action = onAddFolder,
@@ -1161,7 +1174,7 @@ private fun SettingsScreen(
                 ConvxSettingsDivider()
                 ConvxSettingsAction(
                     icon = Icons.Rounded.Refresh,
-                    title = if (hasAudioPermission) "立即扫描系统媒体库与全部目录" else "授权系统音频读取权限",
+                    title = if (hasAudioPermission) "扫描本地曲库" else "授予存储读取权限",
                     tag = "settings_scan_media",
                     enabled = true,
                     action = {
@@ -1207,7 +1220,7 @@ private fun SettingsScreen(
             }
         }
         item {
-            ConvxSettingsHeader("默认音质与 10 段参数均衡器")
+            ConvxSettingsHeader("音频")
             SettingsGroup {
                 Column(
                     Modifier
@@ -1247,9 +1260,9 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("自动音质降级", style = MaterialTheme.typography.titleMedium)
+                        Text("自动适配音质", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "目标音质不可用时按顺序尝试次高音质",
+                            "不可用时自动切换其他档位",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1268,11 +1281,11 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("10 段 IIR 参数均衡器", style = MaterialTheme.typography.titleMedium)
+                        Text("均衡器", style = MaterialTheme.typography.titleMedium)
                         val presetName = EqualizerPreset.entries
                             .firstOrNull { it.id == equalizerState.presetId }?.displayName ?: "自定义"
                         Text(
-                            if (equalizerState.enabled) "已启用 · $presetName" else "直通模式（Media3 管线内处理）",
+                            if (equalizerState.enabled) presetName else "关闭",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1289,7 +1302,7 @@ private fun SettingsScreen(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(
                             modifier = Modifier
@@ -1306,48 +1319,15 @@ private fun SettingsScreen(
                                 )
                             }
                         }
-                        TextButton(onClick = { expandEqBands = !expandEqBands }) {
-                            Text(if (expandEqBands) "收起 10 频段滑块" else "微调 10 频段与前级（±12 dB）")
-                        }
-                        if (expandEqBands) {
-                            Text(
-                                "前级增益 ${String.format(java.util.Locale.US, "%+.1f", equalizerState.preampDb)} dB",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Slider(
-                                value = equalizerState.preampDb,
-                                onValueChange = onChangeEqualizerPreamp,
-                                valueRange = -12f..12f,
-                            )
-                            val labels = listOf("32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
-                            labels.forEachIndexed { idx, freqLabel ->
-                                val g = equalizerState.bandGainsDb.getOrElse(idx) { 0f }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "$freqLabel Hz",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.width(54.dp),
-                                    )
-                                    Slider(
-                                        value = g,
-                                        onValueChange = { onChangeEqualizerBand(idx, it) },
-                                        valueRange = -12f..12f,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        String.format(java.util.Locale.US, "%+.1f", g),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.width(42.dp),
-                                    )
-                                }
-                            }
+                        TextButton(onClick = { showEqSheet = true }) {
+                            Text("自定义频段")
                         }
                     }
                 }
             }
         }
         item {
-            ConvxSettingsHeader("外观与播放缓存")
+            ConvxSettingsHeader("外观与缓存")
             SettingsGroup {
                 Row(
                     modifier = Modifier
@@ -1356,7 +1336,7 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("外观模式", style = MaterialTheme.typography.titleMedium)
+                        Text("外观主题", style = MaterialTheme.typography.titleMedium)
                         Text(themeId.displayName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(
@@ -1374,12 +1354,12 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("轻量 LRU 播放缓存", style = MaterialTheme.typography.titleMedium)
+                        Text("播放缓存", style = MaterialTheme.typography.titleMedium)
                         val usedMb = cacheUsageBytes / (1024.0 * 1024.0)
                         Text(
                             String.format(
                                 java.util.Locale.US,
-                                "已用 %.1f MB / 上限 %d MB · 不提供离线下载",
+                                "%.1f MB / %d MB",
                                 usedMb,
                                 cacheConfig.maxSizeMb,
                             ),
@@ -1399,7 +1379,18 @@ private fun SettingsScreen(
                 }
             }
         }
-        item { Spacer(Modifier.height(120.dp)) }
+        item { Spacer(Modifier.height(140.dp)) }
+    }
+
+    if (showEqSheet) {
+        EqualizerSheet(
+            state = equalizerState,
+            onToggleEnabled = onToggleEqualizer,
+            onSelectPreset = onSelectEqualizerPreset,
+            onChangeBand = onChangeEqualizerBand,
+            onChangePreamp = onChangeEqualizerPreamp,
+            onDismiss = { showEqSheet = false },
+        )
     }
 }
 
@@ -1408,6 +1399,8 @@ private fun SearchScreen(
     navScroll: FloatingTabBarScrollConnection,
     library: LocalLibraryViewModel,
     currentTrackId: String?,
+    resolvedCoverUrls: Map<String, String> = emptyMap(),
+    onNeedCover: (Track) -> Unit = {},
     onPlay: (List<Track>, Int) -> Unit,
     onToggleFavorite: (Track) -> Unit,
 ) {
@@ -1463,7 +1456,14 @@ private fun SearchScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .testTag("search_input"),
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                label = { Text("聚合搜索本地 FTS4（简繁）与在线平台 / 插件目录") },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+                placeholder = { Text("搜索歌曲、艺人、专辑") },
                 colors = musicFieldColors(),
                 singleLine = true,
             )
@@ -1501,13 +1501,16 @@ private fun SearchScreen(
             item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
         items(displayedTracks.indices.toList(), key = { "sr:${displayedTracks[it].id}:$it" }) { index ->
+            val track = displayedTracks[index]
             TrackListRow(
-                track = displayedTracks[index],
-                current = displayedTracks[index].id == currentTrackId,
+                track = track,
+                current = track.id == currentTrackId,
+                resolvedCoverUrl = resolvedCoverUrls[track.id],
+                onNeedCover = onNeedCover,
                 onPlay = { onPlay(displayedTracks, index) },
-                onToggleFavorite = { onToggleFavorite(displayedTracks[index]) },
+                onToggleFavorite = { onToggleFavorite(track) },
             )
         }
-        item { Spacer(Modifier.height(120.dp)) }
+        item { Spacer(Modifier.height(140.dp)) }
     }
 }
