@@ -11,6 +11,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -48,7 +50,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -86,17 +90,20 @@ import app.lusound.core.model.Playlist
 import app.lusound.core.model.SonoraThemeId
 import app.lusound.core.model.Track
 import app.lusound.core.model.TrackSourceKind
+import app.lusound.library.AggregatedSearchResult
 import app.lusound.library.FolderHealth
 import app.lusound.library.LocalLibraryViewModel
 import app.lusound.library.ManagedFolder
 import app.lusound.library.SafScanProgress
 import app.lusound.playback.toMediaItem
+import app.lusound.plugins.LxPlatformInfo
 import com.convx.music.ui.component.backdrop.Backdrop
 import com.convx.music.ui.component.backdrop.backdrops.layerBackdrop
 import com.convx.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.convx.music.ui.component.floatingtabbar.FloatingTabBarScrollConnection
 import com.convx.music.ui.component.floatingtabbar.rememberFloatingTabBarScrollConnection
 import com.convx.music.ui.utils.Motion
+import kotlinx.coroutines.delay
 
 private enum class LibraryCategory(val key: String, val label: String, val icon: ImageVector) {
     RECENT("recent", "最近添加", Icons.Rounded.Schedule),
@@ -142,17 +149,31 @@ fun LuSoundApp(
             var showPluginCenter by rememberSaveable { mutableStateOf(false) }
             var selectedCategoryKey by rememberSaveable { mutableStateOf<String?>(null) }
             var selectedGroup by rememberSaveable { mutableStateOf<String?>(null) }
+            var selectedPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
             var createPlaylistDialog by remember { mutableStateOf(false) }
             var newPlaylistName by remember { mutableStateOf("") }
 
             val tracks by library.visibleTracks.collectAsStateWithLifecycle()
+            val favoriteTracks by library.favoriteTracks.collectAsStateWithLifecycle()
             val playlists by library.playlists.collectAsStateWithLifecycle()
+            val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
+            val selectedPlaylistTracks by remember(selectedPlaylistId) {
+                library.observePlaylistTracks(selectedPlaylistId.orEmpty())
+            }.collectAsStateWithLifecycle(emptyList())
             val managedFolders by library.managedFolders.collectAsStateWithLifecycle()
             val history by library.playHistory.collectAsStateWithLifecycle()
             val plugins by library.plugins.collectAsStateWithLifecycle()
             val updateAlerts by library.updateAlerts.collectAsStateWithLifecycle()
             val pluginBusy by library.pluginBusy.collectAsStateWithLifecycle()
             val pendingWebUpdateUrl by library.pendingWebUpdateUrl.collectAsStateWithLifecycle()
+            val discoverPlatform by library.discoverPlatform.collectAsStateWithLifecycle()
+            val discoverTagValue by library.discoverTagValue.collectAsStateWithLifecycle()
+            val discoverPlaylists by library.discoverPlaylists.collectAsStateWithLifecycle()
+            val discoverLoading by library.discoverLoading.collectAsStateWithLifecycle()
+            val discoverHasMore by library.discoverHasMore.collectAsStateWithLifecycle()
+            val selectedRemotePlaylist by library.selectedRemotePlaylist.collectAsStateWithLifecycle()
+            val remotePlaylistLoading by library.remotePlaylistLoading.collectAsStateWithLifecycle()
+            val playlistSyncBusy by library.playlistSyncBusy.collectAsStateWithLifecycle()
             val cacheConfig by library.cacheConfig.collectAsStateWithLifecycle()
             val scanning by library.scanning.collectAsStateWithLifecycle()
             val scanProgress by library.scanProgress.collectAsStateWithLifecycle()
@@ -198,21 +219,38 @@ fun LuSoundApp(
             }
 
             fun playQueue(queue: List<Track>, startIndex: Int) {
+                if (startIndex !in queue.indices) return
+                val target = queue[startIndex]
+                if (target.isRemote && target.fileUri.isNullOrBlank()) {
+                    library.reportError("在线音源实时解析播放将于 Phase 4 接入；当前可浏览曲目、导入歌单并同步至本地资料库。")
+                    return
+                }
+                val playable = queue.filterNot { it.isRemote && it.fileUri.isNullOrBlank() }
+                val adjustedIndex = playable.indexOfFirst { it.id == target.id }
+                if (adjustedIndex < 0) return
                 val player = controller
                 if (player == null) {
                     library.reportError("播放服务尚未连接，请稍后重试。")
                     return
                 }
-                if (startIndex !in queue.indices) return
-                player.setMediaItems(queue.map(::toMediaItem), startIndex, 0L)
+                player.setMediaItems(playable.map(::toMediaItem), adjustedIndex, 0L)
                 player.prepare()
                 player.play()
-                library.recordPlay(queue[startIndex])
+                library.recordPlay(target)
             }
 
-            BackHandler(showSearch || showPluginCenter || selectedGroup != null || selectedCategoryKey != null) {
+            BackHandler(
+                showSearch ||
+                    showPluginCenter ||
+                    selectedPlaylistId != null ||
+                    selectedGroup != null ||
+                    selectedCategoryKey != null ||
+                    (destination == RootDestination.HOME && selectedRemotePlaylist != null),
+            ) {
                 when {
                     showSearch -> showSearch = false
+                    destination == RootDestination.HOME && selectedRemotePlaylist != null -> library.closeRemotePlaylist()
+                    selectedPlaylistId != null -> selectedPlaylistId = null
                     selectedGroup != null -> selectedGroup = null
                     selectedCategoryKey != null -> selectedCategoryKey = null
                     showPluginCenter -> showPluginCenter = false
@@ -252,20 +290,50 @@ fun LuSoundApp(
 
                                 RootDestination.HOME.key -> DiscoverHomeScreen(
                                     navScroll = navScroll,
-                                    backdrop = backdrop,
                                     activePluginName = plugins.firstOrNull { it.isEnabled && it.isPrimaryStreamSource }
                                         ?.metadata?.name ?: plugins.firstOrNull { it.isEnabled }?.metadata?.name,
+                                    selectedPlatform = discoverPlatform,
+                                    selectedTagValue = discoverTagValue,
+                                    playlists = discoverPlaylists,
+                                    loading = discoverLoading,
+                                    hasMore = discoverHasMore,
+                                    selectedPlaylistDetail = selectedRemotePlaylist,
+                                    detailLoading = remotePlaylistLoading,
+                                    syncBusy = playlistSyncBusy,
+                                    currentTrackId = miniState.mediaId,
                                     onOpenPlugins = {
                                         showSearch = false
                                         showPluginCenter = true
                                         destination = RootDestination.SETTINGS
                                     },
+                                    onSelectPlatform = library::selectDiscoverPlatform,
+                                    onSelectTag = library::selectDiscoverTag,
+                                    onRefresh = library::loadDiscoverPlaylists,
+                                    onLoadMore = library::loadMoreDiscoverPlaylists,
+                                    onOpenPlaylist = library::openRemotePlaylist,
+                                    onClosePlaylist = library::closeRemotePlaylist,
+                                    onImportPlaylist = { detail, autoSync ->
+                                        library.importRemotePlaylist(detail, autoSync) { saved ->
+                                            library.reportError("已导入歌单：${saved.name}（${saved.trackCount} 首）")
+                                        }
+                                    },
+                                    onImportShareLink = { input, platform, autoSync ->
+                                        library.importPlaylistFromShareInput(input, platform, autoSync) { saved ->
+                                            library.reportError("已导入歌单：${saved.name}（${saved.trackCount} 首）")
+                                        }
+                                    },
+                                    onPlayTrack = { list, index -> playQueue(list, index) },
+                                    onToggleFavorite = library::toggleFavorite,
                                 )
 
                                 RootDestination.LIBRARY.key -> LibraryScreen(
                                     navScroll = navScroll,
                                     tracks = tracks,
+                                    favoriteTracks = favoriteTracks,
                                     playlists = playlists,
+                                    selectedPlaylist = selectedPlaylist,
+                                    selectedPlaylistTracks = selectedPlaylistTracks,
+                                    playlistSyncBusy = playlistSyncBusy,
                                     historyTracks = history.mapNotNull { it.track },
                                     folderCount = managedFolders.size,
                                     scanning = scanning,
@@ -273,13 +341,22 @@ fun LuSoundApp(
                                     selectedCategoryKey = selectedCategoryKey,
                                     selectedGroup = selectedGroup,
                                     currentTrackId = miniState.mediaId,
-                                    onSelectCategory = { selectedCategoryKey = it?.key; selectedGroup = null },
+                                    onSelectCategory = {
+                                        selectedCategoryKey = it?.key
+                                        selectedGroup = null
+                                        selectedPlaylistId = null
+                                    },
                                     onSelectGroup = { selectedGroup = it },
+                                    onSelectPlaylist = { selectedPlaylistId = it?.id },
+                                    onSyncPlaylist = library::syncRemotePlaylist,
                                     onPlay = { list, index -> playQueue(list, index) },
                                     onToggleFavorite = library::toggleFavorite,
                                     onPickFolder = { onPickFolder(null) },
                                     onCreatePlaylist = { createPlaylistDialog = true },
-                                    onDeletePlaylist = library::deletePlaylist,
+                                    onDeletePlaylist = { id ->
+                                        if (selectedPlaylistId == id) selectedPlaylistId = null
+                                        library.deletePlaylist(id)
+                                    },
                                 )
 
                                 RootDestination.SETTINGS.key -> if (showPluginCenter) {
@@ -455,70 +532,14 @@ private fun CompactMiniPlayer(
 }
 
 @Composable
-private fun DiscoverHomeScreen(
-    navScroll: FloatingTabBarScrollConnection,
-    backdrop: Backdrop,
-    activePluginName: String?,
-    onOpenPlugins: () -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(navScroll)
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Spacer(Modifier.height(12.dp))
-            Text("主页", style = MaterialTheme.typography.headlineLarge)
-        }
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glass(backdrop)
-                    .clickable(onClick = onOpenPlugins)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .testTag("active_source_capsule"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(Icons.Rounded.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = activePluginName ?: "未启用在线音源插件",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "点击前往插件中心管理 LX v2 与目录脚本",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        item {
-            SettingsGroup {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("歌单广场", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Phase 3 将接入 5 大公开平台歌单广场与分享链接导入同步。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        item { Spacer(Modifier.height(120.dp)) }
-    }
-}
-
-@Composable
 private fun LibraryScreen(
     navScroll: FloatingTabBarScrollConnection,
     tracks: List<Track>,
+    favoriteTracks: List<Track>,
     playlists: List<Playlist>,
+    selectedPlaylist: Playlist?,
+    selectedPlaylistTracks: List<Track>,
+    playlistSyncBusy: Boolean,
     historyTracks: List<Track>,
     folderCount: Int,
     scanning: Boolean,
@@ -528,6 +549,8 @@ private fun LibraryScreen(
     currentTrackId: String?,
     onSelectCategory: (LibraryCategory?) -> Unit,
     onSelectGroup: (String?) -> Unit,
+    onSelectPlaylist: (Playlist?) -> Unit,
+    onSyncPlaylist: (Playlist) -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onPickFolder: () -> Unit,
@@ -550,7 +573,11 @@ private fun LibraryScreen(
                 if (activeCategory != null) {
                     IconButton(
                         onClick = {
-                            if (selectedGroup != null) onSelectGroup(null) else onSelectCategory(null)
+                            when {
+                                selectedPlaylist != null -> onSelectPlaylist(null)
+                                selectedGroup != null -> onSelectGroup(null)
+                                else -> onSelectCategory(null)
+                            }
                         },
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -558,7 +585,7 @@ private fun LibraryScreen(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = selectedGroup ?: activeCategory?.label ?: "资料库",
+                        text = selectedPlaylist?.name ?: selectedGroup ?: activeCategory?.label ?: "资料库",
                         style = MaterialTheme.typography.headlineLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -569,11 +596,26 @@ private fun LibraryScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else if (selectedPlaylist != null) {
+                        val syncText = if (selectedPlaylist.isRemoteSynced) {
+                            " · ${LxPlatformInfo.displayName(selectedPlaylist.remoteSourceKey.orEmpty())} · 远端同步"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            "${selectedPlaylistTracks.size} 首歌曲$syncText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-                if (activeCategory == LibraryCategory.PLAYLISTS) {
+                if (activeCategory == LibraryCategory.PLAYLISTS && selectedPlaylist == null) {
                     IconButton(onClick = onCreatePlaylist) {
                         Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                    }
+                } else if (selectedPlaylist != null && selectedPlaylist.isRemoteSynced) {
+                    IconButton(enabled = !playlistSyncBusy, onClick = { onSyncPlaylist(selectedPlaylist) }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "立即同步")
                     }
                 }
             }
@@ -597,7 +639,7 @@ private fun LibraryScreen(
                 val losslessCount = tracks.count {
                     it.sourceKind == TrackSourceKind.CUE || it.formatInfo.isLossless
                 }
-                val favCount = tracks.count { it.isFavorite }
+                val favCount = favoriteTracks.size
                 val counts = mapOf(
                     LibraryCategory.RECENT to tracks.size,
                     LibraryCategory.ARTISTS to tracks.map { it.artist }.distinct().size,
@@ -670,7 +712,7 @@ private fun LibraryScreen(
                     } else {
                         val filtered = tracks.filter { it.artist == selectedGroup }
                         items(filtered.indices.toList(), key = { filtered[it].id }) { index ->
-                            LocalTrackRow(
+                            TrackListRow(
                                 track = filtered[index],
                                 current = filtered[index].id == currentTrackId,
                                 onPlay = { onPlay(filtered, index) },
@@ -697,7 +739,7 @@ private fun LibraryScreen(
                             .filter { it.album == selectedGroup }
                             .sortedWith(compareBy({ it.discNumber ?: 0 }, { it.trackNumber ?: Int.MAX_VALUE }, { it.title }))
                         items(filtered.indices.toList(), key = { filtered[it].id }) { index ->
-                            LocalTrackRow(
+                            TrackListRow(
                                 track = filtered[index],
                                 current = filtered[index].id == currentTrackId,
                                 onPlay = { onPlay(filtered, index) },
@@ -708,28 +750,64 @@ private fun LibraryScreen(
                 }
 
                 LibraryCategory.PLAYLISTS -> {
-                    items(playlists, key = { it.id }) { playlist ->
-                        SettingsGroup {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(playlist.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "${playlist.trackCount} 首歌曲" + if (playlist.isRemoteSynced) " · 远端同步" else "",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (!playlist.isSystem) {
-                                    IconButton(onClick = { onDeletePlaylist(playlist.id) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除歌单")
+                    if (selectedPlaylist == null) {
+                        items(playlists, key = { it.id }) { playlist ->
+                            SettingsGroup {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectPlaylist(playlist) }
+                                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                                        .testTag("playlist_row_${playlist.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Artwork(playlist.artworkPath ?: playlist.artworkUrl, Modifier.size(44.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            playlist.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val syncTag = if (playlist.isRemoteSynced) {
+                                            " · ${LxPlatformInfo.displayName(playlist.remoteSourceKey.orEmpty())} · 远端同步"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            "${playlist.trackCount} 首歌曲$syncTag",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (playlist.isRemoteSynced) {
+                                        IconButton(
+                                            enabled = !playlistSyncBusy,
+                                            onClick = { onSyncPlaylist(playlist) },
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = "同步歌单")
+                                        }
+                                    }
+                                    if (!playlist.isSystem) {
+                                        IconButton(onClick = { onDeletePlaylist(playlist.id) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除歌单")
+                                        }
                                     }
                                 }
                             }
+                        }
+                    } else {
+                        if (playlistSyncBusy) {
+                            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        }
+                        items(selectedPlaylistTracks.indices.toList(), key = { "pl:${selectedPlaylistTracks[it].id}:$it" }) { index ->
+                            TrackListRow(
+                                track = selectedPlaylistTracks[index],
+                                current = selectedPlaylistTracks[index].id == currentTrackId,
+                                onPlay = { onPlay(selectedPlaylistTracks, index) },
+                                onToggleFavorite = { onToggleFavorite(selectedPlaylistTracks[index]) },
+                            )
                         }
                     }
                 }
@@ -745,11 +823,11 @@ private fun LibraryScreen(
                         LibraryCategory.LOSSLESS_CUE -> tracks.filter {
                             it.sourceKind == TrackSourceKind.CUE || it.formatInfo.isLossless
                         }
-                        LibraryCategory.FAVORITES -> tracks.filter { it.isFavorite }
+                        LibraryCategory.FAVORITES -> favoriteTracks
                         LibraryCategory.HISTORY -> historyTracks
                     }
                     items(list.indices.toList(), key = { "${activeCategory.key}:${list[it].id}:$it" }) { index ->
-                        LocalTrackRow(
+                        TrackListRow(
                             track = list[index],
                             current = list[index].id == currentTrackId,
                             onPlay = { onPlay(list, index) },
@@ -790,7 +868,7 @@ private fun GroupRow(
 }
 
 @Composable
-private fun LocalTrackRow(
+internal fun TrackListRow(
     track: Track,
     current: Boolean,
     onPlay: () -> Unit,
@@ -812,18 +890,38 @@ private fun LocalTrackRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Artwork(artwork, Modifier.size(46.dp))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    track.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.isRemote) {
+                    RowBadge(LxPlatformInfo.displayName(track.sourceKey))
+                } else if (track.sourceKind == TrackSourceKind.CUE) {
+                    RowBadge("CUE")
+                }
+                val qualityBadge = track.primaryQualityBadge
+                if (qualityBadge.isNotEmpty()) {
+                    RowBadge(qualityBadge)
+                }
+            }
+            val detail = track.formatInfo.detailedLabel
+            val metaParts = buildList {
+                add(track.artist)
+                if (track.album.isNotEmpty()) add(track.album)
+                if (detail.isNotEmpty()) add(detail)
+                if (track.durationSec > 0.0) add(track.displayDuration)
+            }
             Text(
-                track.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            val cueTag = if (track.sourceKind == TrackSourceKind.CUE) "CUE · " else ""
-            val detail = track.formatInfo.detailedLabel.ifEmpty { track.primaryQualityBadge }
-            Text(
-                "$cueTag${track.artist} · ${track.album} · $detail · ${track.displayDuration}",
+                metaParts.joinToString(" · "),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
@@ -838,6 +936,19 @@ private fun LocalTrackRow(
             )
         }
     }
+}
+
+@Composable
+private fun RowBadge(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -996,10 +1107,33 @@ private fun SearchScreen(
     onToggleFavorite: (Track) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var selectedFilter by rememberSaveable { mutableStateOf("all") }
+    var searching by remember { mutableStateOf(false) }
+    var aggregated by remember { mutableStateOf(AggregatedSearchResult(emptyList(), emptyList())) }
 
     LaunchedEffect(query) {
-        results = if (query.isBlank()) emptyList() else library.searchLocal(query)
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            searching = false
+            aggregated = AggregatedSearchResult(emptyList(), emptyList())
+            return@LaunchedEffect
+        }
+        delay(350L)
+        searching = true
+        try {
+            aggregated = library.searchAggregated(clean)
+        } finally {
+            searching = false
+        }
+    }
+
+    val displayedTracks = remember(aggregated, selectedFilter) {
+        when (selectedFilter) {
+            "local" -> aggregated.localTracks
+            "all" -> aggregated.localTracks + aggregated.remotePages.flatMap { it.tracks }
+            else -> aggregated.remotePages.firstOrNull { it.sourceName == selectedFilter }?.tracks
+                ?: (aggregated.localTracks + aggregated.remotePages.flatMap { it.tracks })
+        }
     }
 
     LazyColumn(
@@ -1007,7 +1141,8 @@ private fun SearchScreen(
             .fillMaxSize()
             .nestedScroll(navScroll)
             .statusBarsPadding()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 20.dp)
+            .testTag("search_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
@@ -1020,19 +1155,52 @@ private fun SearchScreen(
                 onValueChange = { query = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp)),
+                    .clip(RoundedCornerShape(16.dp))
+                    .testTag("search_input"),
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                label = { Text("搜索本地歌曲 / 艺人 / 专辑（支持简繁）") },
+                label = { Text("聚合搜索本地 FTS4（简繁）与在线平台 / 插件目录") },
                 colors = musicFieldColors(),
                 singleLine = true,
             )
         }
-        items(results.indices.toList(), key = { results[it].id }) { index ->
-            LocalTrackRow(
-                track = results[index],
-                current = results[index].id == currentTrackId,
-                onPlay = { onPlay(results, index) },
-                onToggleFavorite = { onToggleFavorite(results[index]) },
+        if (query.isNotBlank()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val totalCount = aggregated.localTracks.size + aggregated.remotePages.sumOf { it.tracks.size }
+                    FilterChip(
+                        selected = selectedFilter == "all",
+                        onClick = { selectedFilter = "all" },
+                        label = { Text("全部 ($totalCount)") },
+                    )
+                    FilterChip(
+                        selected = selectedFilter == "local",
+                        onClick = { selectedFilter = "local" },
+                        label = { Text("本地 (${aggregated.localTracks.size})") },
+                    )
+                    aggregated.remotePages.forEach { page ->
+                        FilterChip(
+                            selected = selectedFilter == page.sourceName,
+                            onClick = { selectedFilter = page.sourceName },
+                            label = { Text("${page.sourceName} (${page.tracks.size})") },
+                        )
+                    }
+                }
+            }
+        }
+        if (searching) {
+            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
+        items(displayedTracks.indices.toList(), key = { "sr:${displayedTracks[it].id}:$it" }) { index ->
+            TrackListRow(
+                track = displayedTracks[index],
+                current = displayedTracks[index].id == currentTrackId,
+                onPlay = { onPlay(displayedTracks, index) },
+                onToggleFavorite = { onToggleFavorite(displayedTracks[index]) },
             )
         }
         item { Spacer(Modifier.height(120.dp)) }

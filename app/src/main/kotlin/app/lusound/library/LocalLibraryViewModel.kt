@@ -17,12 +17,24 @@ import app.lusound.core.model.PluginDiagnosticLog
 import app.lusound.core.model.PluginException
 import app.lusound.core.model.PluginRemoteUpdateOutcome
 import app.lusound.core.model.PluginUpdateAlert
+import app.lusound.core.model.RemotePlaylist
+import app.lusound.core.model.RemotePlaylistDetail
 import app.lusound.core.model.SearchResultPage
 import app.lusound.core.model.SonoraThemeId
 import app.lusound.core.model.Track
 import app.lusound.core.model.WatchedFolder
+import app.lusound.plugins.LxPlatformInfo
+import app.lusound.plugins.LxPlaylistTags
+import app.lusound.plugins.fetchPlaylistDetail
+import app.lusound.plugins.fetchPlaylists
+import app.lusound.plugins.resolveAndFetchPlaylist
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,11 +44,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class AggregatedSearchResult(
+    val localTracks: List<Track>,
+    val remotePages: List<SearchResultPage>,
+)
+
 class LocalLibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LuSoundApplication
     private val store = app.store
     private val pluginManager = app.pluginManager
+    private val catalogProvider = app.catalogProvider
     private val stateStore = FolderStateStore(folderStateFile(application))
+
+    private var discoverJob: Job? = null
+    private var detailJob: Job? = null
 
     private val folderOutcomeRevision = MutableStateFlow(0)
     private val _scanning = MutableStateFlow(false)
@@ -51,6 +72,33 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
     private val _pendingWebUpdateUrl = MutableStateFlow<String?>(null)
     val pendingWebUpdateUrl: StateFlow<String?> = _pendingWebUpdateUrl.asStateFlow()
 
+    private val _discoverPlatform = MutableStateFlow(LxPlatformInfo.searchablePlatformKeys.first())
+    val discoverPlatform: StateFlow<String> = _discoverPlatform.asStateFlow()
+
+    private val _discoverTagValue = MutableStateFlow(
+        LxPlaylistTags.forPlatform(LxPlatformInfo.searchablePlatformKeys.first()).firstOrNull()?.value.orEmpty(),
+    )
+    val discoverTagValue: StateFlow<String> = _discoverTagValue.asStateFlow()
+
+    private val _discoverPlaylists = MutableStateFlow<List<RemotePlaylist>>(emptyList())
+    val discoverPlaylists: StateFlow<List<RemotePlaylist>> = _discoverPlaylists.asStateFlow()
+
+    private val _discoverLoading = MutableStateFlow(false)
+    val discoverLoading: StateFlow<Boolean> = _discoverLoading.asStateFlow()
+
+    private val _discoverPage = MutableStateFlow(1)
+    private val _discoverHasMore = MutableStateFlow(false)
+    val discoverHasMore: StateFlow<Boolean> = _discoverHasMore.asStateFlow()
+
+    private val _selectedRemotePlaylist = MutableStateFlow<RemotePlaylistDetail?>(null)
+    val selectedRemotePlaylist: StateFlow<RemotePlaylistDetail?> = _selectedRemotePlaylist.asStateFlow()
+
+    private val _remotePlaylistLoading = MutableStateFlow(false)
+    val remotePlaylistLoading: StateFlow<Boolean> = _remotePlaylistLoading.asStateFlow()
+
+    private val _playlistSyncBusy = MutableStateFlow(false)
+    val playlistSyncBusy: StateFlow<Boolean> = _playlistSyncBusy.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -60,8 +108,14 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val visibleTracks: StateFlow<List<Track>> = allTracks.map { tracks ->
-        val hidden = shadowedTrackIds(tracks)
-        if (hidden.isEmpty()) tracks else tracks.filterNot { it.id in hidden }
+        val local = tracks.filterNot { it.isRemote }
+        val hidden = shadowedTrackIds(local)
+        if (hidden.isEmpty()) local else local.filterNot { it.id in hidden }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val favoriteTracks: StateFlow<List<Track>> = allTracks.map { tracks ->
+        val hidden = shadowedTrackIds(tracks.filterNot { it.isRemote })
+        tracks.filter { it.isFavorite && it.id !in hidden }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val playlists: StateFlow<List<Playlist>> = store.observePlaylists()
@@ -234,8 +288,9 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
     suspend fun searchLocal(query: String): List<Track> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val hidden = shadowedTrackIds(allTracks.value)
-        val direct = store.searchTracks(trimmed).filterNot { it.id in hidden }
+        val localAll = allTracks.value.filterNot { it.isRemote }
+        val hidden = shadowedTrackIds(localAll)
+        val direct = store.searchTracks(trimmed).filter { !it.isRemote && it.id !in hidden }
         val canonicalQuery = canonicalText(trimmed)
         if (canonicalQuery.isEmpty()) return direct
 
@@ -249,6 +304,225 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
                 )
         }
         return direct + extraMatches
+    }
+
+    suspend fun searchAggregated(
+        query: String,
+        platforms: List<String> = LxPlatformInfo.searchablePlatformKeys,
+    ): AggregatedSearchResult = coroutineScope {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@coroutineScope AggregatedSearchResult(emptyList(), emptyList())
+
+        val localDeferred = async { searchLocal(trimmed) }
+        val catalogPluginsDeferred = async {
+            runCatching { pluginManager.searchCatalogPlugins(trimmed) }.getOrDefault(emptyList())
+        }
+        val publicPlatformsDeferred = async {
+            catalogProvider.search(trimmed, platforms = platforms)
+        }
+
+        val activeCapabilities = plugins.value
+            .filter { it.isEnabled }
+            .flatMap { it.capabilities }
+            .associateBy { it.sourceKey.lowercase(Locale.US) }
+
+        val combinedPages = (catalogPluginsDeferred.await() + publicPlatformsDeferred.await()).map { page ->
+            page.copy(
+                tracks = page.tracks.map { track ->
+                    if (track.availableQualities.isNotEmpty()) {
+                        track
+                    } else {
+                        val cap = activeCapabilities[track.sourceKey.lowercase(Locale.US)]
+                        if (cap != null && cap.qualities.isNotEmpty()) {
+                            track.copy(availableQualities = cap.qualities)
+                        } else {
+                            track
+                        }
+                    }
+                },
+            )
+        }
+
+        AggregatedSearchResult(
+            localTracks = localDeferred.await(),
+            remotePages = combinedPages,
+        )
+    }
+
+    fun observePlaylistTracks(playlistId: String): Flow<List<Track>> =
+        store.observePlaylistTracks(playlistId)
+
+    fun selectDiscoverPlatform(platform: String) {
+        val clean = platform.lowercase(Locale.US)
+        if (_discoverPlatform.value == clean && _discoverPlaylists.value.isNotEmpty()) return
+        _discoverPlatform.value = clean
+        _discoverTagValue.value = LxPlaylistTags.forPlatform(clean).firstOrNull()?.value.orEmpty()
+        loadDiscoverPlaylists()
+    }
+
+    fun selectDiscoverTag(tagValue: String) {
+        if (_discoverTagValue.value == tagValue && _discoverPlaylists.value.isNotEmpty()) return
+        _discoverTagValue.value = tagValue
+        loadDiscoverPlaylists()
+    }
+
+    fun loadDiscoverPlaylists() {
+        discoverJob?.cancel()
+        val platform = _discoverPlatform.value
+        val tagValue = _discoverTagValue.value.ifEmpty { null }
+        discoverJob = viewModelScope.launch {
+            _discoverLoading.value = true
+            try {
+                val page = catalogProvider.fetchPlaylists(platform, tagValue, page = 1, limit = 24)
+                _discoverPlaylists.value = page.playlists
+                _discoverPage.value = 1
+                _discoverHasMore.value = page.hasMore
+            } finally {
+                _discoverLoading.value = false
+            }
+        }
+    }
+
+    fun loadMoreDiscoverPlaylists() {
+        if (_discoverLoading.value || !_discoverHasMore.value) return
+        val platform = _discoverPlatform.value
+        val tagValue = _discoverTagValue.value.ifEmpty { null }
+        val nextPage = _discoverPage.value + 1
+        discoverJob = viewModelScope.launch {
+            _discoverLoading.value = true
+            try {
+                val page = catalogProvider.fetchPlaylists(platform, tagValue, page = nextPage, limit = 24)
+                val seen = _discoverPlaylists.value.map { it.id }.toSet()
+                _discoverPlaylists.value = _discoverPlaylists.value + page.playlists.filterNot { it.id in seen }
+                _discoverPage.value = nextPage
+                _discoverHasMore.value = page.hasMore
+            } finally {
+                _discoverLoading.value = false
+            }
+        }
+    }
+
+    fun openRemotePlaylist(playlist: RemotePlaylist) {
+        detailJob?.cancel()
+        _selectedRemotePlaylist.value = RemotePlaylistDetail(playlist, emptyList())
+        detailJob = viewModelScope.launch {
+            _remotePlaylistLoading.value = true
+            try {
+                val detail = catalogProvider.fetchPlaylistDetail(playlist)
+                _selectedRemotePlaylist.value = detail
+            } finally {
+                _remotePlaylistLoading.value = false
+            }
+        }
+    }
+
+    fun closeRemotePlaylist() {
+        detailJob?.cancel()
+        _remotePlaylistLoading.value = false
+        _selectedRemotePlaylist.value = null
+    }
+
+    fun importRemotePlaylist(detail: RemotePlaylistDetail, autoSync: Boolean = true, onImported: (Playlist) -> Unit = {}) {
+        viewModelScope.launch {
+            if (_playlistSyncBusy.value) return@launch
+            _playlistSyncBusy.value = true
+            try {
+                val saved = store.importOrUpdateRemotePlaylist(detail, shareUrl = null, autoSync = autoSync)
+                onImported(saved)
+            } catch (error: IOException) {
+                _error.value = error.message ?: "导入远端歌单失败"
+            } finally {
+                _playlistSyncBusy.value = false
+            }
+        }
+    }
+
+    fun importPlaylistFromShareInput(
+        input: String,
+        preferredPlatform: String? = null,
+        autoSync: Boolean = true,
+        onImported: (Playlist) -> Unit = {},
+    ) {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            if (_playlistSyncBusy.value) return@launch
+            _playlistSyncBusy.value = true
+            try {
+                val resolved = catalogProvider.resolveAndFetchPlaylist(trimmed, preferredPlatform)
+                if (resolved == null) {
+                    _error.value = "未能从链接或编号识别有效歌单，请检查输入格式。"
+                } else {
+                    val (detail, shareUrl) = resolved
+                    val saved = store.importOrUpdateRemotePlaylist(detail, shareUrl = shareUrl, autoSync = autoSync)
+                    _selectedRemotePlaylist.value = detail
+                    onImported(saved)
+                }
+            } catch (error: IOException) {
+                _error.value = error.message ?: "导入歌单失败"
+            } finally {
+                _playlistSyncBusy.value = false
+            }
+        }
+    }
+
+    fun syncRemotePlaylist(playlist: Playlist) {
+        val sourceKey = playlist.remoteSourceKey ?: return
+        val remoteId = playlist.remotePlaylistId ?: return
+        viewModelScope.launch {
+            if (_playlistSyncBusy.value) return@launch
+            _playlistSyncBusy.value = true
+            try {
+                val detail = catalogProvider.fetchPlaylistDetail(
+                    RemotePlaylist(
+                        remoteId = remoteId,
+                        sourceKey = sourceKey,
+                        title = playlist.name,
+                        descriptionText = playlist.descriptionText,
+                        coverUrl = playlist.artworkUrl,
+                    ),
+                )
+                if (detail.tracks.isEmpty()) {
+                    _error.value = "同步失败或远端歌单暂无曲目，已保留本地缓存曲目。"
+                } else {
+                    store.importOrUpdateRemotePlaylist(
+                        detail = detail,
+                        shareUrl = playlist.remoteShareUrl,
+                        autoSync = playlist.autoSync,
+                    )
+                }
+            } catch (error: IOException) {
+                _error.value = error.message ?: "同步远端歌单失败"
+            } finally {
+                _playlistSyncBusy.value = false
+            }
+        }
+    }
+
+    fun syncAllAutoSyncPlaylists() {
+        viewModelScope.launch {
+            if (_playlistSyncBusy.value) return@launch
+            _playlistSyncBusy.value = true
+            try {
+                val targets = store.getAutoSyncPlaylists()
+                for (playlist in targets) {
+                    val sourceKey = playlist.remoteSourceKey ?: continue
+                    val remoteId = playlist.remotePlaylistId ?: continue
+                    val detail = catalogProvider.fetchPlaylistDetail(
+                        RemotePlaylist(remoteId = remoteId, sourceKey = sourceKey, title = playlist.name),
+                    )
+                    if (detail.tracks.isNotEmpty()) {
+                        store.importOrUpdateRemotePlaylist(
+                            detail = detail,
+                            shareUrl = playlist.remoteShareUrl,
+                            autoSync = true,
+                        )
+                    }
+                }
+            } finally {
+                _playlistSyncBusy.value = false
+            }
+        }
     }
 
     fun setTheme(themeId: SonoraThemeId) {

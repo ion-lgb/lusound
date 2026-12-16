@@ -7,12 +7,14 @@ import app.lusound.core.model.PlayHistoryEntry
 import app.lusound.core.model.PlaybackCacheConfig
 import app.lusound.core.model.Playlist
 import app.lusound.core.model.QualityPreference
+import app.lusound.core.model.RemotePlaylistDetail
 import app.lusound.core.model.SonoraThemeId
 import app.lusound.core.model.Track
 import app.lusound.core.model.WatchedFolder
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 
@@ -102,6 +104,72 @@ class SonoraStore(val db: SonoraDatabase) {
     suspend fun deletePlaylist(playlistId: String) {
         db.playlists().deleteById(playlistId)
     }
+
+    fun observePlaylistTracks(playlistId: String): Flow<List<Track>> =
+        combine(
+            db.playlists().observeItems(playlistId),
+            db.tracks().observeAll(),
+        ) { items, allTracks ->
+            val byId = allTracks.associateBy({ it.id }, { it.toDomain() })
+            items.mapNotNull { item -> byId[item.trackId] }
+        }
+
+    suspend fun getPlaylistTracks(playlistId: String): List<Track> {
+        val items = db.playlists().getItems(playlistId)
+        if (items.isEmpty()) return emptyList()
+        val ids = items.map { it.trackId }.distinct()
+        val loaded = ids.chunked(500).flatMap { chunk -> db.tracks().getByIds(chunk) }
+            .associateBy({ it.id }, { it.toDomain() })
+        return items.mapNotNull { item -> loaded[item.trackId] }
+    }
+
+    suspend fun importOrUpdateRemotePlaylist(
+        detail: RemotePlaylistDetail,
+        shareUrl: String?,
+        autoSync: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Playlist = db.withTransaction {
+        val existing = db.playlists().findByRemote(detail.playlist.sourceKey, detail.playlist.remoteId)
+        val playlistId = existing?.id ?: UUID.randomUUID().toString()
+        val playlist = Playlist(
+            id = playlistId,
+            name = detail.playlist.title.ifEmpty { existing?.name ?: "未命名歌单" },
+            descriptionText = detail.playlist.descriptionText.ifEmpty { existing?.descriptionText.orEmpty() },
+            artworkPath = existing?.artworkPath,
+            artworkUrl = detail.playlist.coverUrl ?: existing?.artworkUrl,
+            isSystem = existing?.isSystem ?: false,
+            createdAtMs = existing?.createdAtMs ?: nowMs,
+            updatedAtMs = nowMs,
+            trackCount = detail.tracks.size,
+            remoteSourceKey = detail.playlist.sourceKey,
+            remotePlaylistId = detail.playlist.remoteId,
+            remoteShareUrl = shareUrl ?: existing?.remoteShareUrl,
+            autoSync = autoSync,
+            lastSyncedAtMs = nowMs,
+        )
+
+        val existingFavIds = detail.tracks
+            .map { it.id }
+            .distinct()
+            .chunked(500)
+            .flatMap { chunk -> db.tracks().getByIds(chunk) }
+            .filter { it.isFavorite }
+            .map { it.id }
+            .toSet()
+
+        val preservedTracks = detail.tracks.map { track ->
+            if (track.id in existingFavIds && !track.isFavorite) {
+                track.copy(isFavorite = true)
+            } else {
+                track
+            }
+        }
+        replacePlaylistTracks(playlist, preservedTracks, nowMs)
+        playlist
+    }
+
+    suspend fun getAutoSyncPlaylists(): List<Playlist> =
+        observePlaylists().first().filter { it.isRemoteSynced && it.autoSync }
 
     fun observeWatchedFolders(): Flow<List<WatchedFolder>> =
         db.watchedFolders().observeAll().map { list -> list.map { it.toDomain() } }

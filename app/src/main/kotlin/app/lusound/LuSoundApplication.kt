@@ -7,6 +7,9 @@ import app.lusound.data.SonoraDatabase
 import app.lusound.data.SonoraStore
 import app.lusound.data.openSonoraDatabase
 import app.lusound.data.runLegacyUpgradeIfNeeded
+import app.lusound.lyrics.LyricsCoordinator
+import app.lusound.lyrics.readSafSidecarLrc
+import app.lusound.plugins.LxPlatformCatalogProvider
 import app.lusound.plugins.PluginManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -38,6 +41,19 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
             store = store,
             pluginsDirectory = File(filesDir, "plugins"),
             httpClient = http,
+        )
+    }
+    val catalogProvider: LxPlatformCatalogProvider by lazy { LxPlatformCatalogProvider(http) }
+    val lyricsCoordinator: LyricsCoordinator by lazy {
+        LyricsCoordinator(
+            sidecarLrcReader = { track -> readSafSidecarLrc(this, track) },
+            platformLyricFetcher = { track ->
+                pluginManager.fetchLyricFromPlugins(track)
+                    ?: catalogProvider.fetchLyric(track)
+            },
+            crossSourceLyricFetcher = { track ->
+                catalogProvider.fetchCrossPlatformFallbackLyric(track, excluding = track.sourceKey)
+            },
         )
     }
 
