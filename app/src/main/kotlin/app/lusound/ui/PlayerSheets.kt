@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,11 +17,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,8 +82,9 @@ fun QualitySwitchSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (track != null && !track.isRemote) {
@@ -103,7 +107,7 @@ fun QualitySwitchSheet(
                 } else {
                     if (resolvedStream != null) {
                         Text(
-                            "当前实际解析音质：${resolvedStream.quality.displayName}",
+                            "当前音质：${resolvedStream.quality.displayName}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -150,7 +154,7 @@ fun QualitySwitchSheet(
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                     Text(
-                                        if (advertised.isEmpty()) quality.shortBadge else if (supported) "${quality.shortBadge} · 插件声明支持" else "${quality.shortBadge} · 尝试自动回退",
+                                        if (advertised.isEmpty() || supported) quality.shortBadge else "${quality.shortBadge} · 可能不支持",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -203,7 +207,7 @@ fun EqualizerSheet(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("均衡器", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text("开启均衡器", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     ConvxSettingsSwitch(
                         checked = state.enabled,
                         onCheckedChange = onToggleEnabled,
@@ -230,11 +234,10 @@ fun EqualizerSheet(
                     "前级增益 ${String.format(Locale.US, "%+.1f dB", state.preampDb)}",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Slider(
+                CompactEqSlider(
                     value = state.preampDb,
                     onValueChange = onChangePreamp,
                     enabled = state.enabled,
-                    valueRange = -12f..12f,
                 )
 
                 val labels = listOf("32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
@@ -246,11 +249,10 @@ fun EqualizerSheet(
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.width(54.dp),
                         )
-                        Slider(
+                        CompactEqSlider(
                             value = gain,
                             onValueChange = { onChangeBand(idx, it) },
                             enabled = state.enabled,
-                            valueRange = -12f..12f,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
@@ -266,6 +268,54 @@ fun EqualizerSheet(
         dismissButton = {
             val complete = LocalMusicSheetComplete.current
             TextButton(onClick = { complete(onDismiss) }) { Text("完成") }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompactEqSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val thumbColor = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.4f)
+    val trackBg = colors.surfaceContainerHighest
+    val activeFill = if (enabled) colors.primary.copy(alpha = 0.85f) else colors.onSurfaceVariant.copy(alpha = 0.35f)
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        valueRange = -12f..12f,
+        modifier = modifier,
+        thumb = {
+            Box(
+                Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            )
+        },
+        track = { state ->
+            val norm = ((state.value + 12f) / 24f).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(trackBg),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(norm)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(activeFill),
+                )
+            }
         },
     )
 }

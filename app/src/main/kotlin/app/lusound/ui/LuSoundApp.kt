@@ -837,12 +837,16 @@ private fun LibraryScreen(
                 LibraryCategory.ARTISTS -> {
                     if (selectedGroup == null) {
                         val grouped = tracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                        items(grouped.keys.toList(), key = { "artist:$it" }) { artist ->
-                            GroupRow(
-                                title = artist,
-                                subtitle = "${grouped[artist]?.size ?: 0} 首歌曲",
-                                onClick = { onSelectGroup(artist) },
-                            )
+                        if (grouped.isEmpty()) {
+                            item { EmptyCategoryPlaceholder(Icons.Rounded.Person, "暂无艺人") }
+                        } else {
+                            items(grouped.keys.toList(), key = { "artist:$it" }) { artist ->
+                                GroupRow(
+                                    title = artist,
+                                    subtitle = "${grouped[artist]?.size ?: 0} 首歌曲",
+                                    onClick = { onSelectGroup(artist) },
+                                )
+                            }
                         }
                     } else {
                         val filtered = tracks.filter { it.artist == selectedGroup }
@@ -863,17 +867,21 @@ private fun LibraryScreen(
                 LibraryCategory.ALBUMS -> {
                     if (selectedGroup == null) {
                         val grouped = tracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                        items(grouped.keys.toList(), key = { "album:$it" }) { album ->
-                            val sample = grouped[album]?.firstOrNull()
-                            val sampleArt = sample?.let { t ->
-                                t.artworkPath ?: ImageUrlNormalizer.normalizeImageUrl(t.artworkUrl) ?: resolvedCoverUrls[t.id]
+                        if (grouped.isEmpty()) {
+                            item { EmptyCategoryPlaceholder(Icons.Rounded.Album, "暂无专辑") }
+                        } else {
+                            items(grouped.keys.toList(), key = { "album:$it" }) { album ->
+                                val sample = grouped[album]?.firstOrNull()
+                                val sampleArt = sample?.let { t ->
+                                    t.artworkPath ?: ImageUrlNormalizer.normalizeImageUrl(t.artworkUrl) ?: resolvedCoverUrls[t.id]
+                                }
+                                GroupRow(
+                                    title = album,
+                                    subtitle = "${sample?.effectiveAlbumArtist.orEmpty()} · ${grouped[album]?.size ?: 0} 首",
+                                    artwork = sampleArt,
+                                    onClick = { onSelectGroup(album) },
+                                )
                             }
-                            GroupRow(
-                                title = album,
-                                subtitle = "${sample?.effectiveAlbumArtist.orEmpty()} · ${grouped[album]?.size ?: 0} 首",
-                                artwork = sampleArt,
-                                onClick = { onSelectGroup(album) },
-                            )
                         }
                     } else {
                         val filtered = tracks
@@ -895,46 +903,50 @@ private fun LibraryScreen(
 
                 LibraryCategory.PLAYLISTS -> {
                     if (selectedPlaylist == null) {
-                        items(playlists, key = { it.id }) { playlist ->
-                            SettingsGroup {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectPlaylist(playlist) }
-                                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                                        .testTag("playlist_row_${playlist.id}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Artwork(playlist.artworkPath ?: playlist.artworkUrl, Modifier.size(44.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            playlist.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val platform = playlist.remoteSourceKey
-                                            ?.takeIf { playlist.isRemoteSynced && it.isNotBlank() }
-                                            ?.let { " · ${LxPlatformInfo.displayName(it)}" }
-                                            .orEmpty()
-                                        Text(
-                                            "${playlist.trackCount} 首歌曲$platform",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (playlist.isRemoteSynced) {
-                                        IconButton(
-                                            enabled = !playlistSyncBusy,
-                                            onClick = { onSyncPlaylist(playlist) },
-                                        ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = "同步歌单")
+                        if (playlists.isEmpty()) {
+                            item { EmptyCategoryPlaceholder(Icons.AutoMirrored.Rounded.QueueMusic, "暂无歌单，可点击右上角 + 创建") }
+                        } else {
+                            items(playlists, key = { it.id }) { playlist ->
+                                SettingsGroup {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectPlaylist(playlist) }
+                                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                                            .testTag("playlist_row_${playlist.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Artwork(playlist.artworkPath ?: playlist.artworkUrl, Modifier.size(44.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                playlist.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val platform = playlist.remoteSourceKey
+                                                ?.takeIf { playlist.isRemoteSynced && it.isNotBlank() }
+                                                ?.let { " · ${LxPlatformInfo.displayName(it)}" }
+                                                .orEmpty()
+                                            Text(
+                                                "${playlist.trackCount} 首歌曲$platform",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
-                                    }
-                                    if (!playlist.isSystem) {
-                                        IconButton(onClick = { onDeletePlaylist(playlist.id) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除歌单")
+                                        if (playlist.isRemoteSynced) {
+                                            IconButton(
+                                                enabled = !playlistSyncBusy,
+                                                onClick = { onSyncPlaylist(playlist) },
+                                            ) {
+                                                Icon(Icons.Rounded.Refresh, contentDescription = "同步歌单")
+                                            }
+                                        }
+                                        if (!playlist.isSystem) {
+                                            IconButton(onClick = { onDeletePlaylist(playlist.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除歌单")
+                                            }
                                         }
                                     }
                                 }
@@ -944,16 +956,20 @@ private fun LibraryScreen(
                         if (playlistSyncBusy) {
                             item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                         }
-                        items(selectedPlaylistTracks.indices.toList(), key = { "pl:${selectedPlaylistTracks[it].id}:$it" }) { index ->
-                            val track = selectedPlaylistTracks[index]
-                            TrackListRow(
-                                track = track,
-                                current = track.id == currentTrackId,
-                                resolvedCoverUrl = resolvedCoverUrls[track.id],
-                                onNeedCover = onNeedCover,
-                                onPlay = { onPlay(selectedPlaylistTracks, index) },
-                                onToggleFavorite = { onToggleFavorite(track) },
-                            )
+                        if (selectedPlaylistTracks.isEmpty() && !playlistSyncBusy) {
+                            item { EmptyCategoryPlaceholder(Icons.Rounded.MusicNote, "歌单内暂无歌曲") }
+                        } else {
+                            items(selectedPlaylistTracks.indices.toList(), key = { "pl:${selectedPlaylistTracks[it].id}:$it" }) { index ->
+                                val track = selectedPlaylistTracks[index]
+                                TrackListRow(
+                                    track = track,
+                                    current = track.id == currentTrackId,
+                                    resolvedCoverUrl = resolvedCoverUrls[track.id],
+                                    onNeedCover = onNeedCover,
+                                    onPlay = { onPlay(selectedPlaylistTracks, index) },
+                                    onToggleFavorite = { onToggleFavorite(track) },
+                                )
+                            }
                         }
                     }
                 }
@@ -972,22 +988,55 @@ private fun LibraryScreen(
                         LibraryCategory.FAVORITES -> favoriteTracks
                         LibraryCategory.HISTORY -> historyTracks
                     }
-                    items(list.indices.toList(), key = { "${activeCategory.key}:${list[it].id}:$it" }) { index ->
-                        val track = list[index]
-                        TrackListRow(
-                            track = track,
-                            current = track.id == currentTrackId,
-                            resolvedCoverUrl = resolvedCoverUrls[track.id],
-                            onNeedCover = onNeedCover,
-                            onPlay = { onPlay(list, index) },
-                            onToggleFavorite = { onToggleFavorite(track) },
-                        )
+                    if (list.isEmpty()) {
+                        val emptyText = when (activeCategory) {
+                            LibraryCategory.FAVORITES -> "暂无喜欢的音乐"
+                            LibraryCategory.HISTORY -> "暂无播放历史"
+                            LibraryCategory.LOSSLESS_CUE -> "暂无无损或 CUE 曲目"
+                            else -> "暂无本地歌曲"
+                        }
+                        item { EmptyCategoryPlaceholder(activeCategory.icon, emptyText) }
+                    } else {
+                        items(list.indices.toList(), key = { "${activeCategory.key}:${list[it].id}:$it" }) { index ->
+                            val track = list[index]
+                            TrackListRow(
+                                track = track,
+                                current = track.id == currentTrackId,
+                                resolvedCoverUrl = resolvedCoverUrls[track.id],
+                                onNeedCover = onNeedCover,
+                                onPlay = { onPlay(list, index) },
+                                onToggleFavorite = { onToggleFavorite(track) },
+                            )
+                        }
                     }
                 }
             }
         }
 
         item { Spacer(Modifier.height(140.dp)) }
+    }
+}
+
+@Composable
+private fun EmptyCategoryPlaceholder(icon: ImageVector, message: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 64.dp, horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(38.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1500,16 +1549,20 @@ private fun SearchScreen(
         if (searching) {
             item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
-        items(displayedTracks.indices.toList(), key = { "sr:${displayedTracks[it].id}:$it" }) { index ->
-            val track = displayedTracks[index]
-            TrackListRow(
-                track = track,
-                current = track.id == currentTrackId,
-                resolvedCoverUrl = resolvedCoverUrls[track.id],
-                onNeedCover = onNeedCover,
-                onPlay = { onPlay(displayedTracks, index) },
-                onToggleFavorite = { onToggleFavorite(track) },
-            )
+        if (query.isNotBlank() && !searching && displayedTracks.isEmpty()) {
+            item { EmptyCategoryPlaceholder(Icons.Rounded.Search, "未找到相关歌曲") }
+        } else {
+            items(displayedTracks.indices.toList(), key = { "sr:${displayedTracks[it].id}:$it" }) { index ->
+                val track = displayedTracks[index]
+                TrackListRow(
+                    track = track,
+                    current = track.id == currentTrackId,
+                    resolvedCoverUrl = resolvedCoverUrls[track.id],
+                    onNeedCover = onNeedCover,
+                    onPlay = { onPlay(displayedTracks, index) },
+                    onToggleFavorite = { onToggleFavorite(track) },
+                )
+            }
         }
         item { Spacer(Modifier.height(140.dp)) }
     }

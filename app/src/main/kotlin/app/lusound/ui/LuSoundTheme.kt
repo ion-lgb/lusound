@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.LocalOverscrollFactory
@@ -66,9 +67,10 @@ fun LuSoundTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composabl
 @Composable
 fun MusicAtmosphere(artwork: String?) {
     val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
     Box(Modifier.fillMaxSize().background(colors.background)) {
         Artwork(artwork, Modifier.fillMaxSize().blur(96.dp))
-        Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (isSystemInDarkTheme()) 0.76f else 0.9f)))
+        Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (isDark) 0.76f else 0.9f)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, colors.background.copy(alpha = 0.5f), Color.Transparent))))
     }
 }

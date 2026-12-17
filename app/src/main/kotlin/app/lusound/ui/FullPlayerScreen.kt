@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Equalizer
@@ -49,7 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,15 +62,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -80,6 +88,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import app.lusound.core.model.AudioQuality
@@ -334,13 +344,13 @@ fun FullPlayerScreen(
                                 )
                             }
                             if (showSpectrum) {
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(16.dp))
                                 SpectrumVisualizerCanvas(
                                     bands = spectrumBands,
                                     playing = isPlaying,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(44.dp)
+                                        .height(52.dp)
                                         .testTag("player_spectrum_canvas"),
                                 )
                             }
@@ -357,6 +367,8 @@ fun FullPlayerScreen(
                     } else {
                         0f
                     }
+                    val scrubberInteraction = remember { MutableInteractionSource() }
+                    val scrubberDragged by scrubberInteraction.collectIsDraggedAsState()
 
                     Slider(
                         value = fraction,
@@ -372,11 +384,33 @@ fun FullPlayerScreen(
                                 dragging = false
                             }
                         },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.24f),
-                        ),
+                        interactionSource = scrubberInteraction,
+                        thumb = {
+                            Box(
+                                Modifier
+                                    .size(if (scrubberDragged) 16.dp else 12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White),
+                            )
+                        },
+                        track = { state ->
+                            val trackHeight = if (scrubberDragged) 6.dp else 4.dp
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(trackHeight)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f)),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(state.value.coerceIn(0f, 1f))
+                                        .height(trackHeight)
+                                        .clip(CircleShape)
+                                        .background(Color.White),
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("player_scrubber"),
@@ -583,23 +617,77 @@ private fun SpectrumVisualizerCanvas(
     playing: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val barCount = 32
+    val displayBands = remember { FloatArray(barCount) }
+    val latestBands by rememberUpdatedState(bands)
+    var frameTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(playing) {
+        while (true) {
+            withFrameNanos {
+                var activeMotion = playing
+                for (i in 0 until barCount) {
+                    val target = if (playing) (latestBands.getOrNull(i) ?: 0f).coerceIn(0f, 1f) else 0f
+                    val cur = displayBands[i]
+                    val alpha = if (target > cur) 0.42f else 0.16f
+                    val next = cur + (target - cur) * alpha
+                    displayBands[i] = if (next < 0.004f && target == 0f) 0f else next
+                    if (displayBands[i] > 0f) activeMotion = true
+                }
+                frameTick++
+                if (!activeMotion) {
+                    // Nothing left to animate while paused.
+                }
+            }
+            if (!playing && displayBands.all { it == 0f }) break
+        }
+    }
+
     Canvas(modifier) {
-        val count = bands.size.coerceAtLeast(32)
-        val gap = 4.dp.toPx()
-        val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+        val count = barCount
+        val minGap = 4.dp.toPx()
+        val barWidth = minOf(3.dp.toPx(), ((size.width - minGap * (count - 1)) / count).coerceAtLeast(1.5f))
+        val totalBarsWidth = barWidth * count
+        val gap = ((size.width - totalBarsWidth) / (count - 1)).coerceAtLeast(minGap)
+        val startX = ((size.width - (totalBarsWidth + gap * (count - 1))) / 2f).coerceAtLeast(0f)
         val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val centerY = size.height / 2f
+        val minH = 3.dp.toPx()
 
         for (i in 0 until count) {
-            val mag = if (playing) (bands.getOrNull(i) ?: 0f).coerceIn(0.06f, 1f) else 0.06f
-            val h = max(4.dp.toPx(), size.height * mag)
-            val x = i * (barWidth + gap)
-            val y = size.height - h
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.25f + mag * 0.65f),
-                topLeft = Offset(x, y),
-                size = Size(barWidth, h),
-                cornerRadius = radius,
-            )
+            val t = i.toFloat() / (count - 1).coerceAtLeast(1)
+            val envelope = 0.42f + 0.58f * sin(PI * t).toFloat()
+            val rawMag = displayBands[i].coerceIn(0f, 1f)
+            val mag = rawMag * envelope
+            val h = (minH + (size.height - minH) * mag).coerceIn(minH, size.height)
+            val x = startX + i * (barWidth + gap)
+            val y = centerY - h / 2f
+
+            if (rawMag <= 0.01f) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.18f),
+                    topLeft = Offset(x, centerY - minH / 2f),
+                    size = Size(barWidth, minH),
+                    cornerRadius = radius,
+                )
+            } else {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.42f + rawMag * 0.45f),
+                            Color.White.copy(alpha = 0.72f + rawMag * 0.28f),
+                            Color.White.copy(alpha = 0.42f + rawMag * 0.45f),
+                        ),
+                        startY = y,
+                        endY = y + h,
+                    ),
+                    topLeft = Offset(x, y),
+                    size = Size(barWidth, h),
+                    cornerRadius = radius,
+                )
+            }
         }
     }
 }
@@ -660,16 +748,30 @@ private fun ImmersiveLyricsView(
 
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("正在匹配四级歌词...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
+                Text("正在加载歌词...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
             }
         } else if (doc.isEmpty) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无歌词，已自动检查内嵌 / 本地 .lrc / 在线平台", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), textAlign = TextAlign.Center)
+                Text("暂无歌词", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), textAlign = TextAlign.Center)
             }
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.08f to Color.Black,
+                                0.90f to Color.Black,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
                 contentPadding = PaddingValues(vertical = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {

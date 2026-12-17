@@ -457,7 +457,7 @@ private fun PluginRecordCard(
                 ) {
                     if (logs.isEmpty()) {
                         Text(
-                            if (record.isEnabled) "暂无沙盒日志" else "插件未启用，无活动运行日志",
+                            if (record.isEnabled) "暂无运行日志" else "插件未启用",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )

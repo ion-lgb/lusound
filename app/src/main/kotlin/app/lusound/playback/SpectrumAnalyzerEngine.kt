@@ -93,10 +93,13 @@ class SpectrumAnalyzerEngine(
                     if (magnitudes[bin] > peak) peak = magnitudes[bin]
                 }
 
-                // Coherent gain compensation for Hann window (~0.5) & real symmetry (*2) -> sqrt(peak) * 4 / n
+                // Coherent gain compensation for Hann window (~0.5) & real symmetry (*2)
                 val rms = sqrt(peak.toDouble()) * 2.0 / n.toDouble()
                 val db = 20.0 * log10(max(rms, 1e-6))
-                val normalized = ((db + 64.0) / 56.0).toFloat().coerceIn(0f, 1f)
+                val base = ((db + 68.0) / 52.0).toFloat().coerceIn(0f, 1f)
+                // Gentle perceptual high-frequency tilt so musical harmonics stay lively without lifting silence
+                val tilt = if (base > 0.02f) (b.toFloat() / bandCount) * 0.08f else 0f
+                val normalized = (base + tilt).coerceIn(0f, 1f)
                 val prev = smoothedBands[b]
                 val coeff = if (normalized > prev) RISE_ALPHA else DECAY_ALPHA
                 val smoothed = prev + (normalized - prev) * coeff
@@ -161,7 +164,7 @@ class SpectrumAnalyzerEngine(
 
     companion object {
         const val EMIT_INTERVAL_MS: Long = 32L
-        const val RISE_ALPHA: Float = 0.55f
-        const val DECAY_ALPHA: Float = 0.22f
+        const val RISE_ALPHA: Float = 0.62f
+        const val DECAY_ALPHA: Float = 0.20f
     }
 }

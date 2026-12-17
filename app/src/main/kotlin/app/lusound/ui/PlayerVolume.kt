@@ -22,8 +22,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeMute
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -66,11 +66,12 @@ fun PlayerVolume(modifier: Modifier) {
     val active = dragged || pressed
     var dragVolume by remember { mutableFloatStateOf(systemVolume) }
     val animatedVolume by animateFloatAsState(systemVolume, tween(150, easing = LinearOutSlowInEasing), label = "systemVolume")
-    val thickness by animateDpAsState(if (active) 16.dp else 10.dp, spring(dampingRatio = 0.7f, stiffness = 600f), label = "volumeThickness")
+    val thickness by animateDpAsState(if (active) 9.dp else 5.dp, spring(dampingRatio = 0.7f, stiffness = 600f), label = "volumeThickness")
     val scale by animateFloatAsState(if (active) 1.15f else 1f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "volumeIconScale")
+    val contentColor = LocalContentColor.current
     LaunchedEffect(systemVolume, active) { if (!active) dragVolume = systemVolume }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.VolumeMute, null, Modifier.size(20.dp).graphicsLayer { scaleX = scale; scaleY = scale }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Rounded.VolumeMute, null, Modifier.size(20.dp).graphicsLayer { scaleX = scale; scaleY = scale }, tint = contentColor.copy(alpha = 0.68f))
         Spacer(Modifier.width(12.dp))
         Slider(value = if (active) dragVolume else animatedVolume, onValueChange = { value ->
             dragVolume = value
@@ -78,11 +79,11 @@ fun PlayerVolume(modifier: Modifier) {
             systemVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maximum
         }, enabled = !audio.isVolumeFixed, interactionSource = interaction, thumb = {},
             track = { state ->
-                Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))) {
-                    Box(Modifier.fillMaxWidth(state.value).fillMaxHeight().clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)))
+                Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(contentColor.copy(alpha = 0.22f))) {
+                    Box(Modifier.fillMaxWidth(state.value).fillMaxHeight().clip(RoundedCornerShape(50)).background(contentColor.copy(alpha = 0.88f)))
                 }
             }, modifier = Modifier.weight(1f).testTag("player_volume").semantics { contentDescription = "系统音乐音量" })
         Spacer(Modifier.width(12.dp))
-        Icon(Icons.Rounded.VolumeDown, null, Modifier.size(20.dp).graphicsLayer { scaleX = scale; scaleY = scale }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Rounded.VolumeUp, null, Modifier.size(20.dp).graphicsLayer { scaleX = scale; scaleY = scale }, tint = contentColor.copy(alpha = 0.68f))
     }
 }
