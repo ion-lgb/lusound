@@ -251,14 +251,14 @@ fun AlbumAuraBackground(aura: AlbumAuraColors, modifier: Modifier = Modifier) {
                     colors = listOf(aura.primary, aura.secondary, aura.deep),
                 ),
             )
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(aura.primary.copy(alpha = 0.72f), Color.Transparent),
                     center = Offset(size.width * 0.2f, size.height * 0.22f),
                     radius = size.maxDimension * 0.62f,
                 ),
             )
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(aura.secondary.copy(alpha = 0.68f), Color.Transparent),
                     center = Offset(size.width * 0.85f, size.height * 0.68f),

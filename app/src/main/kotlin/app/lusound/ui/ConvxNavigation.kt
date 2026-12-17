@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.convx.music.ui.component.backdrop.Backdrop
@@ -46,19 +47,19 @@ fun ConvxNavigation(
         tabBarContentModifier = Modifier.glass(backdrop),
         backdrop = backdrop,
         colors = FloatingTabBarDefaults.colors(
-            backgroundColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f),
-            accessoryBackgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+            backgroundColor = Color.Transparent,
+            accessoryBackgroundColor = Color.Transparent,
         ),
         inlineAccessory = accessory?.let { content ->
             { modifier, visibility ->
-                Box(modifier.widthIn(min = 120.dp, max = 320.dp)) {
+                Box(modifier.widthIn(min = 120.dp, max = 320.dp).glass(backdrop)) {
                     content(visibility.transition.targetState == EnterExitState.Visible)
                 }
             }
         },
         expandedAccessory = accessory?.let { content ->
             { modifier, visibility ->
-                Box(modifier.fillMaxWidth()) {
+                Box(modifier.fillMaxWidth().glass(backdrop)) {
                     content(visibility.transition.targetState == EnterExitState.Visible)
                 }
             }

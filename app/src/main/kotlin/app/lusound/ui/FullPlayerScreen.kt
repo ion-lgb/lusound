@@ -1,7 +1,9 @@
 package app.lusound.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Equalizer
@@ -52,7 +56,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -192,7 +195,6 @@ fun FullPlayerScreen(
 
     var lyricDoc by remember { mutableStateOf(LyricDocument()) }
     var lyricLoading by remember { mutableStateOf(false) }
-    var lyricOffsetMs by remember(mediaId) { mutableIntStateOf(0) }
 
     LaunchedEffect(mediaId, currentTrack?.id) {
         val target = currentTrack
@@ -297,16 +299,10 @@ fun FullPlayerScreen(
                     label = "player_center_stage",
                 ) { lyricsVisible ->
                     if (lyricsVisible) {
-                        val effectiveDoc = remember(lyricDoc, lyricOffsetMs) {
-                            lyricDoc.copy(offsetMs = lyricOffsetMs)
-                        }
                         ImmersiveLyricsView(
-                            doc = effectiveDoc,
+                            doc = lyricDoc,
                             loading = lyricLoading,
                             currentTimeSec = (if (dragging) dragPositionMs else positionMs) / 1000.0,
-                            offsetMs = lyricOffsetMs,
-                            onAdjustOffset = { delta -> lyricOffsetMs = (lyricOffsetMs + delta).coerceIn(-10_000, 10_000) },
-                            onResetOffset = { lyricOffsetMs = 0 },
                             onSeekToTimeSec = { sec ->
                                 controller.seekTo((sec * 1000.0).toLong().coerceAtLeast(0L))
                             },
@@ -369,64 +365,66 @@ fun FullPlayerScreen(
                     }
                     val scrubberInteraction = remember { MutableInteractionSource() }
                     val scrubberDragged by scrubberInteraction.collectIsDraggedAsState()
-
-                    Slider(
-                        value = fraction,
-                        onValueChange = { value ->
-                            if (effectiveDur > 0L) {
-                                dragging = true
-                                dragPositionMs = (value * effectiveDur).toLong()
-                            }
-                        },
-                        onValueChangeFinished = {
-                            if (dragging) {
-                                controller.seekTo(dragPositionMs)
-                                dragging = false
-                            }
-                        },
-                        interactionSource = scrubberInteraction,
-                        thumb = {
-                            Box(
-                                Modifier
-                                    .size(if (scrubberDragged) 16.dp else 12.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White),
-                            )
-                        },
-                        track = { state ->
-                            val trackHeight = if (scrubberDragged) 6.dp else 4.dp
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(trackHeight)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.22f)),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth(state.value.coerceIn(0f, 1f))
-                                        .height(trackHeight)
-                                        .clip(CircleShape)
-                                        .background(Color.White),
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("player_scrubber"),
+                    val scrubberPressed by scrubberInteraction.collectIsPressedAsState()
+                    val scrubberActive = scrubberDragged || scrubberPressed
+                    val trackHeight by animateDpAsState(
+                        if (scrubberActive) 10.dp else 6.dp,
+                        spring(dampingRatio = 0.7f, stiffness = 600f),
+                        label = "scrubberHeight",
                     )
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            formatPlaybackMs(shownPos),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.75f),
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Slider(
+                            value = fraction,
+                            onValueChange = { value ->
+                                if (effectiveDur > 0L) {
+                                    dragging = true
+                                    dragPositionMs = (value * effectiveDur).toLong()
+                                }
+                            },
+                            onValueChangeFinished = {
+                                if (dragging) {
+                                    controller.seekTo(dragPositionMs)
+                                    dragging = false
+                                }
+                            },
+                            interactionSource = scrubberInteraction,
+                            thumb = {},
+                            track = { state ->
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(trackHeight)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.22f)),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(state.value.coerceIn(0f, 1f))
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.90f)),
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .testTag("player_scrubber"),
                         )
-                        Text(
-                            formatPlaybackMs(effectiveDur),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.75f),
-                        )
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                formatPlaybackMs(shownPos),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.75f),
+                            )
+                            Text(
+                                formatPlaybackMs(effectiveDur),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.75f),
+                            )
+                        }
                     }
 
                     Row(
@@ -697,9 +695,6 @@ private fun ImmersiveLyricsView(
     doc: LyricDocument,
     loading: Boolean,
     currentTimeSec: Double,
-    offsetMs: Int,
-    onAdjustOffset: (Int) -> Unit,
-    onResetOffset: () -> Unit,
     onSeekToTimeSec: (Double) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -711,41 +706,11 @@ private fun ImmersiveLyricsView(
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .testTag("immersive_lyrics_view"),
     ) {
-        if (doc.sourceLabel.isNotEmpty() || offsetMs != 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = doc.sourceLabel.ifEmpty { "歌词同步" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.68f),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onAdjustOffset(-500) }) {
-                        Text("-0.5s", color = Color.White.copy(alpha = 0.8f))
-                    }
-                    Text(
-                        text = if (offsetMs == 0) "0.0s" else String.format(Locale.US, "%+.1fs", offsetMs / 1000.0),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.clickable(onClick = onResetOffset),
-                    )
-                    TextButton(onClick = { onAdjustOffset(500) }) {
-                        Text("+0.5s", color = Color.White.copy(alpha = 0.8f))
-                    }
-                }
-            }
-        }
-
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("正在加载歌词...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
@@ -780,7 +745,7 @@ private fun ImmersiveLyricsView(
                     ImmersiveLyricLineRow(
                         line = line,
                         isActive = isActive,
-                        adjustedTimeSec = currentTimeSec - (offsetMs / 1000.0),
+                        adjustedTimeSec = currentTimeSec,
                         onClick = { if (doc.isSynced) onSeekToTimeSec(line.startTimeSec) },
                     )
                 }
