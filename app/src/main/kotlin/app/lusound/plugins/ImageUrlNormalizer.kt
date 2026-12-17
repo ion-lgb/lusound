@@ -47,6 +47,8 @@ object ImageUrlNormalizer {
         }
     }
 
+    fun isNeteaseImageHost(host: String): Boolean = NETEASE_IMAGE_HOST_REGEX.matches(host)
+
     fun neteaseAlternateHosts(host: String): List<String> {
         if (!NETEASE_IMAGE_HOST_REGEX.matches(host)) return emptyList()
         val lower = host.lowercase(Locale.US)

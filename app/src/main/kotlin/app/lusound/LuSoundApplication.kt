@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -38,30 +39,58 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
     val database: SonoraDatabase by lazy { openSonoraDatabase(this) }
     val store: SonoraStore by lazy { SonoraStore(database) }
     val artworkCache: ArtworkCache by lazy { ArtworkCache(this) }
+    private val ipv4PreferredDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            val v4 = all.filterIsInstance<Inet4Address>()
+            return if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
+        }
+    }
+
     val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(ipv4PreferredDns)
+            .fastFallback(false)
+            .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val canRetry = request.method == "GET" && request.body == null
+                if (!canRetry) return@addInterceptor chain.proceed(request)
+                try {
+                    chain.proceed(request)
+                } catch (firstError: IOException) {
+                    try {
+                        Thread.sleep(120L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw firstError
+                    }
+                    val retryReq = request.newBuilder().header("Connection", "close").build()
+                    chain.proceed(retryReq)
+                }
+            }
             .build()
     }
 
     /**
-     * Artwork-tuned HTTP client: prefers IPv4 (avoiding broken TUN/IPv6 TLS handshakes),
-     * rewrites legacy CDN hosts like `qpic.y.qq.com` -> `p.qpic.cn`, attaches CDN Referer/UA headers,
-     * and retries transient TLS/edge failures across NetEase `p1..p4` hosts.
+     * Artwork-tuned HTTP client: limits per-host concurrency, prefers IPv4 (avoiding broken TUN/IPv6
+     * TLS handshakes), rewrites legacy CDN hosts like `qpic.y.qq.com` -> `p.qpic.cn`, attaches CDN
+     * Referer/UA headers, and retries transient TLS/edge failures across alternate hosts + HTTP fallback.
      */
     val imageHttp: OkHttpClient by lazy {
-        val ipv4PreferredDns = object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> {
-                val all = Dns.SYSTEM.lookup(hostname)
-                val v4 = all.filterIsInstance<Inet4Address>()
-                return if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
-            }
-        }
         OkHttpClient.Builder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 24
+                    maxRequestsPerHost = 4
+                },
+            )
             .dns(ipv4PreferredDns)
             .fastFallback(false)
+            .retryOnConnectionFailure(true)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .addInterceptor { chain ->
@@ -79,21 +108,30 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
                 }
                 val baseReq = builder.build()
                 val altHosts = ImageUrlNormalizer.neteaseAlternateHosts(normalizedUrl.host)
-                val candidateUrls = listOf(normalizedUrl) +
+                val httpsCandidates = listOf(normalizedUrl) +
                     altHosts.map { host -> normalizedUrl.newBuilder().host(host).build() }
+                val httpFallbacks = if (ImageUrlNormalizer.isNeteaseImageHost(normalizedUrl.host)) {
+                    listOfNotNull(altHosts.firstOrNull(), normalizedUrl.host).distinct().map { host ->
+                        normalizedUrl.newBuilder().scheme("http").host(host).build()
+                    }
+                } else {
+                    emptyList()
+                }
+                val candidateUrls = httpsCandidates + httpFallbacks
 
                 var lastError: IOException? = null
                 var response: Response? = null
-                val maxAttempts = if (baseReq.method == "GET") 3 else 1
+                val maxAttempts = if (baseReq.method == "GET") candidateUrls.size.coerceAtMost(5) else 1
                 for (attempt in 0 until maxAttempts) {
                     response?.close()
                     response = null
                     val attemptUrl = candidateUrls[attempt % candidateUrls.size]
-                    val attemptReq = if (attemptUrl == baseReq.url) {
-                        baseReq
-                    } else {
-                        baseReq.newBuilder().url(attemptUrl).build()
-                    }
+                    val attemptReq = baseReq.newBuilder()
+                        .url(attemptUrl)
+                        .apply {
+                            if (attempt > 0) header("Connection", "close")
+                        }
+                        .build()
                     try {
                         val resp = chain.proceed(attemptReq)
                         if (resp.isSuccessful || resp.code < 500 || attempt == maxAttempts - 1) {
@@ -103,6 +141,12 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
                     } catch (error: IOException) {
                         lastError = error
                         if (attempt == maxAttempts - 1) throw error
+                        try {
+                            Thread.sleep(120L * (attempt + 1))
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw error
+                        }
                     }
                 }
                 response ?: throw (lastError ?: IOException("Artwork request failed"))

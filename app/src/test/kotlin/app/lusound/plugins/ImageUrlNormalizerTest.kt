@@ -1,7 +1,9 @@
 package app.lusound.plugins
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImageUrlNormalizerTest {
@@ -40,5 +42,8 @@ class ImageUrlNormalizerTest {
             listOf("p2.music.126.net", "p3.music.126.net", "p4.music.126.net"),
             ImageUrlNormalizer.neteaseAlternateHosts("p1.music.126.net"),
         )
+        assertTrue(ImageUrlNormalizer.isNeteaseImageHost("p1.music.126.net"))
+        assertTrue(ImageUrlNormalizer.isNeteaseImageHost("P4.MUSIC.126.NET"))
+        assertFalse(ImageUrlNormalizer.isNeteaseImageHost("p.qpic.cn"))
     }
 }

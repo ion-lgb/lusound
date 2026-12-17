@@ -65,6 +65,12 @@ class PlaybackHub(
         _resolvedStreams.value = _resolvedStreams.value + (trackId to stream)
     }
 
+    fun clearResolvedStream(trackId: String?) {
+        if (trackId != null) {
+            _resolvedStreams.value = _resolvedStreams.value - trackId
+        }
+    }
+
     fun applyEqualizerState(state: EqualizerState) {
         eqProcessor.applyState(state)
     }
@@ -83,6 +89,7 @@ class PlaybackHub(
                 pluginManager.resolveStream(track, pref, allowFallback = pref.allowAutomaticFallback)
             },
             onStreamResolved = ::recordResolvedStream,
+            onStreamFailed = ::clearResolvedStream,
         )
         return cacheManager.wrapDataSourceFactory(resolvingFactory)
     }

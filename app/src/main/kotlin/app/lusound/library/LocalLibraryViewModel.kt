@@ -182,6 +182,11 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val resolvedStreams: StateFlow<Map<String, ResolvedAudioStream>> = playbackHub.resolvedStreams
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun clearResolvedStream(trackId: String?) {
+        playbackHub.clearResolvedStream(trackId)
+    }
+
     private val _cacheUsageBytes = MutableStateFlow(0L)
     val cacheUsageBytes: StateFlow<Long> = _cacheUsageBytes.asStateFlow()
 

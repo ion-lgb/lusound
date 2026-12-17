@@ -7,6 +7,7 @@ import app.lusound.core.model.RepeatMode
 import app.lusound.core.model.ResolvedAudioStream
 import app.lusound.core.model.Track
 import app.lusound.core.model.TrackSourceKind
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,5 +123,90 @@ class RemoteStreamUriAndQualitySwitchTest {
         assertFalse(jsonText.contains("https://"))
         assertEquals(snapshot, PlaybackRestoration.decode(jsonText))
         assertNull(PlaybackRestoration.decode("{\"queueTrackIds\":[]}"))
+    }
+
+    @Test
+    fun streamOpenFailureClearsResolvedStateAndNeverFiresResolvedCallback() {
+        val track = Track(
+            id = "remote:tx:123",
+            title = "Faded",
+            sourceKind = TrackSourceKind.REMOTE_PLUGIN,
+            sourceKey = "tx",
+            remoteId = "123",
+            availableQualities = listOf(AudioQuality.LOSSLESS_FLAC, AudioQuality.HIGH_320),
+        )
+        val lossless = ResolvedAudioStream(
+            url = "http://sjy6.stream.qqmusic.qq.com/faded.flac",
+            quality = AudioQuality.LOSSLESS_FLAC,
+            sourcePluginId = "plugin-1",
+        )
+        var openCalls = 0
+        var resolvedCallbackCount = 0
+        val failedIds = mutableListOf<String>()
+
+        try {
+            openResolvedStreamWithFallback(
+                track = track,
+                allowFallback = false,
+                initialStream = lossless,
+                resolveQuality = { error("Fallback disabled, should not resolve another tier") },
+                tryOpenUpstream = {
+                    openCalls += 1
+                    throw IOException("unexpected end of stream")
+                },
+                onStreamResolved = { _, _ -> resolvedCallbackCount += 1 },
+                onStreamFailed = { failedIds += it },
+            )
+            fail("Expected IOException")
+        } catch (_: IOException) {
+            assertEquals(2, openCalls)
+            assertEquals(0, resolvedCallbackCount)
+            assertEquals(listOf("remote:tx:123"), failedIds)
+        }
+    }
+
+    @Test
+    fun streamOpenFailureFallsBackToLowerQualityAndReportsActualOpenedTier() {
+        val track = Track(
+            id = "remote:tx:456",
+            title = "Faded",
+            sourceKind = TrackSourceKind.REMOTE_PLUGIN,
+            sourceKey = "tx",
+            remoteId = "456",
+            availableQualities = listOf(AudioQuality.LOSSLESS_FLAC, AudioQuality.HIGH_320, AudioQuality.STANDARD_128),
+        )
+        val lossless = ResolvedAudioStream(
+            url = "http://sjy6.stream.qqmusic.qq.com/faded.flac",
+            quality = AudioQuality.LOSSLESS_FLAC,
+            sourcePluginId = "plugin-1",
+        )
+        val high320 = ResolvedAudioStream(
+            url = "http://sjy6.stream.qqmusic.qq.com/faded.mp3",
+            quality = AudioQuality.HIGH_320,
+            sourcePluginId = "plugin-1",
+        )
+        val resolvedRecords = mutableListOf<Pair<String, ResolvedAudioStream>>()
+        val failedIds = mutableListOf<String>()
+
+        val result = openResolvedStreamWithFallback(
+            track = track,
+            allowFallback = true,
+            initialStream = lossless,
+            resolveQuality = { quality ->
+                if (quality == AudioQuality.HIGH_320) high320 else error("Unexpected tier $quality")
+            },
+            tryOpenUpstream = { stream ->
+                if (stream.quality == AudioQuality.LOSSLESS_FLAC) {
+                    throw IOException("unexpected end of stream")
+                }
+                1024L
+            },
+            onStreamResolved = { id, stream -> resolvedRecords += id to stream },
+            onStreamFailed = { failedIds += it },
+        )
+
+        assertEquals(1024L, result)
+        assertEquals(listOf("remote:tx:456" to high320), resolvedRecords)
+        assertTrue(failedIds.isEmpty())
     }
 }

@@ -82,6 +82,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -144,6 +146,7 @@ fun FullPlayerScreen(
     var album by remember(controller) { mutableStateOf(controller.mediaMetadata.albumTitle?.toString().orEmpty()) }
     var artworkUri by remember(controller) { mutableStateOf(controller.mediaMetadata.artworkUri?.toString()) }
     var isPlaying by remember(controller) { mutableStateOf(controller.isPlaying) }
+    var hasPlaybackError by remember(controller) { mutableStateOf(controller.playerError != null) }
     var shuffleEnabled by remember(controller) { mutableStateOf(controller.shuffleModeEnabled) }
     var repeatMode by remember(controller) { mutableIntStateOf(controller.repeatMode) }
     var positionMs by remember(controller) { mutableLongStateOf(controller.currentPosition.coerceAtLeast(0L)) }
@@ -158,6 +161,7 @@ fun FullPlayerScreen(
             album = meta.albumTitle?.toString().orEmpty().ifEmpty { currentTrack?.album.orEmpty() }
             artworkUri = meta.artworkUri?.toString() ?: currentTrack?.artworkPath ?: currentTrack?.artworkUrl
             isPlaying = controller.isPlaying
+            hasPlaybackError = controller.playerError != null
             shuffleEnabled = controller.shuffleModeEnabled
             repeatMode = controller.repeatMode
             positionMs = controller.currentPosition.coerceAtLeast(0L)
@@ -218,10 +222,24 @@ fun FullPlayerScreen(
 
     val effectiveArtwork = artworkUri?.takeIf { it.isNotBlank() } ?: resolvedArtworkUrl
     val aura = rememberAlbumAura(effectiveArtwork)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
             .testTag("full_player_screen"),
     ) {
         AlbumAuraBackground(aura, Modifier.fillMaxSize())
@@ -558,7 +576,9 @@ fun FullPlayerScreen(
             resolvedStream = resolvedStream,
             onSelectQuality = { targetQuality ->
                 if (currentTrack != null && currentTrack.isRemote) {
-                    onSelectQuality(currentTrack, targetQuality, positionMs, isPlaying)
+                    val shouldPlayAfter = isPlaying || hasPlaybackError || controller.playWhenReady
+                    val targetPositionMs = if (hasPlaybackError) 0L else positionMs
+                    onSelectQuality(currentTrack, targetQuality, targetPositionMs, shouldPlayAfter)
                 }
             },
             onToggleFallback = onToggleQualityFallback,

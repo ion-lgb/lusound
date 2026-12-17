@@ -39,6 +39,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -1450,6 +1451,13 @@ private fun SharedTransitionScope.ExpandedTabs(
             }
         }
 
+        val hasSelectedTab = allTabs.any { it.key == selectedTabKey }
+        val selectionPuckAlpha by animateFloatAsState(
+            targetValue = if (hasSelectedTab) 1f else 0f,
+            animationSpec = tween(180),
+            label = "puckVisibilityAlpha",
+        )
+
         // The draggable selection puck. Position and press/velocity-driven
         // scale come from dampedDragAnimation; tapping a tab still works via
         // each tab's own clickable — the puck only intercepts drags.
@@ -1460,6 +1468,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                     translationX =
                         if (isLtr) dampedDragAnimation.value * tabWidthPx + panelOffset
                         else size.width - (dampedDragAnimation.value + 1f) * tabWidthPx + panelOffset
+                    alpha = selectionPuckAlpha
                 }
                 .then(interactiveHighlight.gestureModifier)
                 .then(dampedDragAnimation.modifier)
@@ -1595,7 +1604,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                     // press ramp, so it is fully gone a third of the way into the
                     // gesture instead of lingering over the moving puck. Read in the
                     // draw phase, so it costs no recomposition.
-                    alpha = (1f - dampedDragAnimation.pressProgress * 3f).fastCoerceIn(0f, 1f)
+                    alpha = ((1f - dampedDragAnimation.pressProgress * 3f) * selectionPuckAlpha).fastCoerceIn(0f, 1f)
                 }
                 .width(sizes.tabWidth)
                 .fillMaxHeight()

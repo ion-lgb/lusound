@@ -233,9 +233,7 @@ fun DiscoverHomeScreen(
                 item {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-            }
-
-            if (!loading && playlists.isEmpty()) {
+            } else if (playlists.isEmpty()) {
                 item {
                     SettingsGroup {
                         Column(

@@ -10,6 +10,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import app.lusound.core.model.AudioQuality
 import app.lusound.core.model.PluginException
 import app.lusound.core.model.QualityPreference
 import app.lusound.core.model.ResolvedAudioStream
@@ -19,6 +20,66 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+
+/**
+ * Coordinates opening a resolved remote audio stream with a single transient socket retry and
+ * optional quality-tier downgrade when the upstream CDN rejects or drops the stream.
+ * [onStreamResolved] is invoked strictly after upstream open succeeds; [onStreamFailed] is
+ * invoked if all attempts fail.
+ */
+internal inline fun <R> openResolvedStreamWithFallback(
+    track: Track,
+    allowFallback: Boolean,
+    initialStream: ResolvedAudioStream,
+    resolveQuality: (AudioQuality) -> ResolvedAudioStream,
+    tryOpenUpstream: (ResolvedAudioStream) -> R,
+    onStreamResolved: (String, ResolvedAudioStream) -> Unit,
+    onStreamFailed: (String) -> Unit,
+): R {
+    val attemptedUrls = mutableSetOf(initialStream.url.trim())
+    var lastError: IOException? = null
+
+    // Retry the primary resolved stream once for transient HTTP/EOF drops.
+    for (attempt in 0 until 2) {
+        try {
+            val result = tryOpenUpstream(initialStream)
+            onStreamResolved(track.id, initialStream)
+            return result
+        } catch (error: IOException) {
+            lastError = error
+        }
+    }
+
+    if (allowFallback) {
+        val fallbackQualities = AudioQuality.fallbackSequence(
+            preferred = initialStream.quality,
+            available = track.availableQualities,
+            allowFallback = true,
+        ).filter { it.rank < initialStream.quality.rank }.take(2)
+
+        for (candidateQuality in fallbackQualities) {
+            val candidateStream = try {
+                resolveQuality(candidateQuality)
+            } catch (_: PluginException) {
+                continue
+            } catch (error: IOException) {
+                lastError = error
+                continue
+            }
+            if (!attemptedUrls.add(candidateStream.url.trim())) continue
+            try {
+                val result = tryOpenUpstream(candidateStream)
+                onStreamResolved(track.id, candidateStream)
+                return result
+            } catch (error: IOException) {
+                lastError = error
+            }
+        }
+    }
+
+    onStreamFailed(track.id)
+    throw (lastError ?: IOException("音频流打开失败"))
+}
 
 /**
  * Media3 [DataSource] intercepting `sonora-remote://` URIs at playback open time to resolve
@@ -33,6 +94,7 @@ class PluginResolvingDataSource(
     private val ephemeralStreams: EphemeralStreamMemoryCache,
     private val resolveStream: suspend (Track, QualityPreference) -> ResolvedAudioStream,
     private val onStreamResolved: (String, ResolvedAudioStream) -> Unit,
+    private val onStreamFailed: (String) -> Unit = {},
 ) : DataSource {
 
     class Factory(
@@ -42,6 +104,7 @@ class PluginResolvingDataSource(
         private val ephemeralStreams: EphemeralStreamMemoryCache,
         private val resolveStream: suspend (Track, QualityPreference) -> ResolvedAudioStream,
         private val onStreamResolved: (String, ResolvedAudioStream) -> Unit,
+        private val onStreamFailed: (String) -> Unit = {},
     ) : DataSource.Factory {
         private val appContext = context.applicationContext
         private val httpFactory = OkHttpDataSource.Factory(httpClient)
@@ -54,6 +117,7 @@ class PluginResolvingDataSource(
             ephemeralStreams = ephemeralStreams,
             resolveStream = resolveStream,
             onStreamResolved = onStreamResolved,
+            onStreamFailed = onStreamFailed,
         )
     }
 
@@ -96,17 +160,39 @@ class PluginResolvingDataSource(
                     )
                 }
         } catch (error: PluginException) {
+            onStreamFailed(track.id)
             throw IOException(error.message ?: "在线音源解析失败", error)
         } catch (error: IOException) {
+            onStreamFailed(track.id)
             throw error
         }
 
+        return openResolvedStreamWithFallback(
+            track = track,
+            allowFallback = request.allowFallback,
+            initialStream = resolved,
+            resolveQuality = { candidateQuality ->
+                runBlocking {
+                    resolveStream(
+                        track,
+                        QualityPreference(
+                            preferredQuality = candidateQuality,
+                            allowAutomaticFallback = false,
+                        ),
+                    )
+                }
+            },
+            tryOpenUpstream = { stream -> openUpstream(stream, dataSpec) },
+            onStreamResolved = onStreamResolved,
+            onStreamFailed = onStreamFailed,
+        )
+    }
+
+    private fun openUpstream(resolved: ResolvedAudioStream, dataSpec: DataSpec): Long {
         val parsedHttp = resolved.url.trim().toHttpUrlOrNull()
         if (parsedHttp == null || (parsedHttp.scheme != "http" && parsedHttp.scheme != "https")) {
             throw IOException("插件返回了不安全的音频流协议：${resolved.url}")
         }
-
-        onStreamResolved(track.id, resolved)
 
         val upstream = httpFactory.createDataSource()
         listeners.forEach { upstream.addTransferListener(it) }
@@ -123,7 +209,14 @@ class PluginResolvingDataSource(
                 }
             }
             .build()
-        return upstream.open(rewrittenSpec)
+        return try {
+            upstream.open(rewrittenSpec)
+        } catch (error: Throwable) {
+            runCatching { upstream.close() }
+            activeDelegate = null
+            openedUri = null
+            throw error
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

@@ -82,10 +82,10 @@ fun QualitySwitchSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
+                    .heightIn(max = 580.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (track != null && !track.isRemote) {
                     val info = track.formatInfo
@@ -143,19 +143,23 @@ fun QualitySwitchSheet(
                                         onSelectQuality(quality)
                                         complete(onDismiss)
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
                                     .testTag("sheet_quality_${quality.rawValue}"),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Column(Modifier.weight(1f)) {
+                                Text(
+                                    quality.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!supported) {
                                     Text(
-                                        quality.displayName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                    Text(
-                                        if (advertised.isEmpty() || supported) quality.shortBadge else "${quality.shortBadge} · 可能不支持",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        "可能不支持",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -164,6 +168,7 @@ fun QualitySwitchSheet(
                                         Icons.Rounded.Check,
                                         contentDescription = "当前选中",
                                         tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }

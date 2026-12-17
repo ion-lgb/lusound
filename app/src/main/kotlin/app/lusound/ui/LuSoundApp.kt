@@ -19,6 +19,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -243,6 +246,7 @@ fun LuSoundApp(
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
+                            library.clearResolvedStream(controller.currentMediaItem?.mediaId ?: miniState.mediaId)
                             library.reportError(
                                 error.cause?.message ?: error.message ?: "音频播放失败，请检查音源插件或网络",
                             )
@@ -493,6 +497,7 @@ fun LuSoundApp(
                 ) {
                     ConvxNavigation(
                         selected = destination,
+                        searchActive = showSearch,
                         onSelect = { next ->
                             focus.clearFocus()
                             showSearch = false
@@ -514,7 +519,10 @@ fun LuSoundApp(
                                 CompactMiniPlayer(
                                     snapshot = miniState,
                                     artworkUri = effectiveMiniArtwork,
-                                    onExpand = { showFullPlayer = true },
+                                    onExpand = {
+                                        focus.clearFocus(force = true)
+                                        showFullPlayer = true
+                                    },
                                     onTogglePlay = {
                                         controller?.let {
                                             if (it.isPlaying) it.pause() else it.play()
@@ -527,6 +535,12 @@ fun LuSoundApp(
                             null
                         },
                     )
+                }
+
+                LaunchedEffect(showFullPlayer) {
+                    if (showFullPlayer) {
+                        focus.clearFocus(force = true)
+                    }
                 }
 
                 AnimatedVisibility(
@@ -1278,11 +1292,11 @@ private fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("默认在线音质", style = MaterialTheme.typography.titleMedium)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         val tiers = listOf(
                             AudioQuality.STANDARD_128,
@@ -1290,6 +1304,7 @@ private fun SettingsScreen(
                             AudioQuality.LOSSLESS_FLAC,
                             AudioQuality.HI_RES_24BIT,
                             AudioQuality.HI_RES,
+                            AudioQuality.MASTER,
                         )
                         tiers.forEach { quality ->
                             FilterChip(
@@ -1502,8 +1517,8 @@ private fun SearchScreen(
                 onValueChange = { query = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
                     .testTag("search_input"),
+                shape = CircleShape,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
