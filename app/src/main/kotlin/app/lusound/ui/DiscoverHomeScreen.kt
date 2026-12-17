@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -136,7 +137,13 @@ fun DiscoverHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("主页", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+                    Text(
+                        "主页",
+                        style = MaterialTheme.typography.headlineLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.weight(1f))
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = if (activePluginName != null) {
@@ -145,6 +152,7 @@ fun DiscoverHomeScreen(
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         modifier = Modifier
+                            .widthIn(max = 180.dp)
                             .clip(RoundedCornerShape(50))
                             .clickable(onClick = onOpenPlugins)
                             .testTag("active_source_capsule"),

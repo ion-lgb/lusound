@@ -46,8 +46,8 @@ fun ConvxNavigation(
         tabBarContentModifier = Modifier.glass(backdrop),
         backdrop = backdrop,
         colors = FloatingTabBarDefaults.colors(
-            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f),
-            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f),
+            backgroundColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f),
+            accessoryBackgroundColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
         inlineAccessory = accessory?.let { content ->
             { modifier, visibility ->
