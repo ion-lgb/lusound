@@ -6,19 +6,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.convx.music.ui.component.backdrop.Backdrop
 import com.convx.music.ui.component.floatingtabbar.FloatingTabBar
 import com.convx.music.ui.component.floatingtabbar.FloatingTabBarDefaults
@@ -26,29 +28,25 @@ import com.convx.music.ui.component.floatingtabbar.FloatingTabBarScrollConnectio
 
 enum class RootDestination(val key: String, val label: String) {
     HOME("home", "主页"),
+    EXPLORE("explore", "发现"),
     LIBRARY("library", "资料库"),
     SETTINGS("settings", "设置"),
+    SEARCH("search", "搜索"),
 }
 
 @Composable
 fun ConvxNavigation(
     selected: RootDestination,
-    searchActive: Boolean = false,
     onSelect: (RootDestination) -> Unit,
-    onSearch: () -> Unit,
     backdrop: Backdrop,
     scroll: FloatingTabBarScrollConnection,
     accessory: (@Composable (Boolean) -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val adaptiveSpacing = if (maxWidth >= 380.dp) 14.dp else 12.dp
-        val standaloneReserve = 64.dp
-        val pillHorizontalPadding = 8.dp
-        val adaptiveTabWidth = ((maxWidth - standaloneReserve - adaptiveSpacing - pillHorizontalPadding) / 3f)
-            .coerceIn(60.dp, 86.dp)
+        val adaptiveTabWidth = ((maxWidth - 12.dp) / 5f).coerceIn(56.dp, 76.dp)
 
         FloatingTabBar(
-            selectedTabKey = if (searchActive) "search" else selected.key,
+            selectedTabKey = selected.key,
             scrollConnection = scroll,
             modifier = Modifier
                 .fillMaxWidth()
@@ -60,7 +58,7 @@ fun ConvxNavigation(
                 accessoryBackgroundColor = Color.Transparent,
             ),
             sizes = FloatingTabBarDefaults.sizes(
-                componentSpacing = adaptiveSpacing,
+                componentSpacing = 8.dp,
                 tabWidth = adaptiveTabWidth,
             ),
             inlineAccessory = accessory?.let { content ->
@@ -81,33 +79,45 @@ fun ConvxNavigation(
         ) {
             tab(
                 RootDestination.HOME.key,
-                { Text(RootDestination.HOME.label) },
+                { NavTabLabel(RootDestination.HOME.label) },
                 { Icon(Icons.Rounded.Home, RootDestination.HOME.label) },
                 { onSelect(RootDestination.HOME) },
             )
             tab(
+                RootDestination.EXPLORE.key,
+                { NavTabLabel(RootDestination.EXPLORE.label) },
+                { Icon(Icons.Rounded.GridView, RootDestination.EXPLORE.label) },
+                { onSelect(RootDestination.EXPLORE) },
+            )
+            tab(
                 RootDestination.LIBRARY.key,
-                { Text(RootDestination.LIBRARY.label) },
+                { NavTabLabel(RootDestination.LIBRARY.label) },
                 { Icon(Icons.Rounded.LibraryMusic, RootDestination.LIBRARY.label) },
                 { onSelect(RootDestination.LIBRARY) },
             )
             tab(
                 RootDestination.SETTINGS.key,
-                { Text(RootDestination.SETTINGS.label) },
+                { NavTabLabel(RootDestination.SETTINGS.label) },
                 { Icon(Icons.Rounded.Settings, RootDestination.SETTINGS.label) },
                 { onSelect(RootDestination.SETTINGS) },
             )
-            standaloneTab(
-                "search",
-                {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = "搜索音乐",
-                        tint = if (searchActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                    )
-                },
-                onSearch,
+            tab(
+                RootDestination.SEARCH.key,
+                { NavTabLabel(RootDestination.SEARCH.label) },
+                { Icon(Icons.Rounded.Search, RootDestination.SEARCH.label) },
+                { onSelect(RootDestination.SEARCH) },
             )
         }
     }
+}
+
+@Composable
+private fun NavTabLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 10.sp,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

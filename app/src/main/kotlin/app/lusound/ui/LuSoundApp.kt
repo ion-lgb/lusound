@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
@@ -56,7 +58,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -82,6 +83,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
@@ -89,6 +92,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -159,8 +163,7 @@ fun LuSoundApp(
         val colors = MaterialTheme.colorScheme
         val focus = LocalFocusManager.current
         CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
-            var destination by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
-            var showSearch by rememberSaveable { mutableStateOf(false) }
+            var destination by rememberSaveable { mutableStateOf(RootDestination.HOME) }
             var showPluginCenter by rememberSaveable { mutableStateOf(false) }
             var showFullPlayer by rememberSaveable { mutableStateOf(false) }
             var selectedCategoryKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -294,21 +297,21 @@ fun LuSoundApp(
 
             BackHandler(
                 showFullPlayer ||
-                    showSearch ||
+                    destination == RootDestination.SEARCH ||
                     showPluginCenter ||
                     selectedPlaylistId != null ||
                     selectedGroup != null ||
                     selectedCategoryKey != null ||
-                    (destination == RootDestination.HOME && selectedRemotePlaylist != null),
+                    ((destination == RootDestination.HOME || destination == RootDestination.EXPLORE) && selectedRemotePlaylist != null),
             ) {
                 when {
                     showFullPlayer -> showFullPlayer = false
-                    showSearch -> showSearch = false
-                    destination == RootDestination.HOME && selectedRemotePlaylist != null -> library.closeRemotePlaylist()
+                    (destination == RootDestination.HOME || destination == RootDestination.EXPLORE) && selectedRemotePlaylist != null -> library.closeRemotePlaylist()
                     selectedPlaylistId != null -> selectedPlaylistId = null
                     selectedGroup != null -> selectedGroup = null
                     selectedCategoryKey != null -> selectedCategoryKey = null
                     showPluginCenter -> showPluginCenter = false
+                    destination == RootDestination.SEARCH -> destination = RootDestination.HOME
                 }
             }
 
@@ -339,9 +342,13 @@ fun LuSoundApp(
                         .fillMaxSize()
                         .layerBackdrop(backdrop),
                 ) {
-                    MusicAtmosphere(artwork = effectiveMiniArtwork)
+                    if (destination == RootDestination.HOME && darkTheme) {
+                        Box(Modifier.fillMaxSize().background(Color(0xFF000000)))
+                    } else {
+                        MusicAtmosphere(artwork = effectiveMiniArtwork)
+                    }
                     AnimatedContent(
-                        targetState = if (showSearch) "search" else destination.key,
+                        targetState = destination.key,
                         modifier = Modifier.fillMaxSize(),
                         transitionSpec = {
                             (fadeIn(tween(200)) + slideInHorizontally(Motion.push()) { it / 8 }) togetherWith
@@ -351,7 +358,7 @@ fun LuSoundApp(
                     ) { activeKey ->
                         pageState.SaveableStateProvider(activeKey) {
                             when (activeKey) {
-                                "search" -> SearchScreen(
+                                RootDestination.SEARCH.key -> SearchScreen(
                                     navScroll = navScroll,
                                     library = library,
                                     currentTrackId = miniState.mediaId,
@@ -361,7 +368,7 @@ fun LuSoundApp(
                                     onToggleFavorite = library::toggleFavorite,
                                 )
 
-                                RootDestination.HOME.key -> DiscoverHomeScreen(
+                                RootDestination.EXPLORE.key -> ExplorePlaylistsScreen(
                                     navScroll = navScroll,
                                     activePluginName = plugins.firstOrNull { it.isEnabled && it.isPrimaryStreamSource }
                                         ?.metadata?.name ?: plugins.firstOrNull { it.isEnabled }?.metadata?.name,
@@ -377,7 +384,6 @@ fun LuSoundApp(
                                     resolvedCoverUrls = resolvedCoverUrls,
                                     onNeedCover = library::ensureTrackCover,
                                     onOpenPlugins = {
-                                        showSearch = false
                                         showPluginCenter = true
                                         destination = RootDestination.SETTINGS
                                     },
@@ -399,6 +405,76 @@ fun LuSoundApp(
                                     },
                                     onPlayTrack = { list, index -> playQueue(list, index) },
                                     onToggleFavorite = library::toggleFavorite,
+                                )
+
+                                RootDestination.HOME.key -> DiscoverHomeScreen(
+                                    navScroll = navScroll,
+                                    activePluginName = plugins.firstOrNull { it.isEnabled && it.isPrimaryStreamSource }
+                                        ?.metadata?.name ?: plugins.firstOrNull { it.isEnabled }?.metadata?.name,
+                                    selectedPlatform = discoverPlatform,
+                                    selectedTagValue = discoverTagValue,
+                                    playlists = discoverPlaylists,
+                                    loading = discoverLoading,
+                                    hasMore = discoverHasMore,
+                                    selectedPlaylistDetail = selectedRemotePlaylist,
+                                    detailLoading = remotePlaylistLoading,
+                                    syncBusy = playlistSyncBusy,
+                                    currentTrackId = miniState.mediaId,
+                                    resolvedCoverUrls = resolvedCoverUrls,
+                                    themeId = themeId,
+                                    onSelectTheme = library::setTheme,
+                                    onNeedCover = library::ensureTrackCover,
+                                    onOpenPlugins = {
+                                        showPluginCenter = true
+                                        destination = RootDestination.SETTINGS
+                                    },
+                                    onSelectPlatform = library::selectDiscoverPlatform,
+                                    onSelectTag = library::selectDiscoverTag,
+                                    onRefresh = library::loadDiscoverPlaylists,
+                                    onLoadMore = library::loadMoreDiscoverPlaylists,
+                                    onOpenPlaylist = library::openRemotePlaylist,
+                                    onClosePlaylist = library::closeRemotePlaylist,
+                                    onImportPlaylist = { detail, autoSync ->
+                                        library.importRemotePlaylist(detail, autoSync) { saved ->
+                                            library.reportError("已导入歌单：${saved.name}（${saved.trackCount} 首）")
+                                        }
+                                    },
+                                    onImportShareLink = { input, platform, autoSync ->
+                                        library.importPlaylistFromShareInput(input, platform, autoSync) { saved ->
+                                            library.reportError("已导入歌单：${saved.name}（${saved.trackCount} 首）")
+                                        }
+                                    },
+                                    onPlayTrack = { list, index -> playQueue(list, index) },
+                                    onToggleFavorite = library::toggleFavorite,
+                                    historyTracks = history.mapNotNull { it.track },
+                                    favoriteTracks = favoriteTracks,
+                                    localTracks = tracks,
+                                    savedPlaylists = playlists,
+                                    onOpenExplore = { destination = RootDestination.EXPLORE },
+                                    onOpenHistory = {
+                                        selectedCategoryKey = LibraryCategory.HISTORY.key
+                                        selectedGroup = null
+                                        selectedPlaylistId = null
+                                        destination = RootDestination.LIBRARY
+                                    },
+                                    onOpenFavorites = {
+                                        selectedCategoryKey = LibraryCategory.FAVORITES.key
+                                        selectedGroup = null
+                                        selectedPlaylistId = null
+                                        destination = RootDestination.LIBRARY
+                                    },
+                                    onOpenLibrarySongs = {
+                                        selectedCategoryKey = LibraryCategory.SONGS.key
+                                        selectedGroup = null
+                                        selectedPlaylistId = null
+                                        destination = RootDestination.LIBRARY
+                                    },
+                                    onOpenSavedPlaylist = { playlist ->
+                                        selectedCategoryKey = LibraryCategory.PLAYLISTS.key
+                                        selectedGroup = null
+                                        selectedPlaylistId = playlist.id
+                                        destination = RootDestination.LIBRARY
+                                    },
                                 )
 
                                 RootDestination.LIBRARY.key -> LibraryScreen(
@@ -497,19 +573,12 @@ fun LuSoundApp(
                 ) {
                     ConvxNavigation(
                         selected = destination,
-                        searchActive = showSearch,
                         onSelect = { next ->
                             focus.clearFocus()
-                            showSearch = false
                             if (next != RootDestination.SETTINGS || destination == RootDestination.SETTINGS) {
                                 showPluginCenter = false
                             }
                             destination = next
-                            navScroll.expand()
-                        },
-                        onSearch = {
-                            focus.clearFocus()
-                            showSearch = true
                             navScroll.expand()
                         },
                         backdrop = backdrop,
@@ -639,49 +708,87 @@ private fun CompactMiniPlayer(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val capsuleBg = Color.White.copy(alpha = if (isDark) 0.17f else 0.34f)
+    val capsuleBorder = Color.White.copy(alpha = 0.22f)
+    val iconTint = if (isDark) Color.White else colors.onSurface
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onExpand)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
             .testTag("mini_player"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Artwork(artworkUri, Modifier.size(38.dp))
+        Artwork(
+            uri = artworkUri,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(8.dp)),
+        )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 snapshot.title.ifEmpty { "正在播放" },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
             )
             if (snapshot.artist.isNotEmpty()) {
                 Text(
                     snapshot.artist,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = colors.onSurfaceVariant,
                 )
             }
         }
-        IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
-            if (snapshot.buffering) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                )
-            } else {
+        Row(
+            modifier = Modifier
+                .height(38.dp)
+                .clip(RoundedCornerShape(19.dp))
+                .background(capsuleBg)
+                .border(0.6.dp, capsuleBorder, RoundedCornerShape(19.dp))
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.size(32.dp),
+            ) {
+                if (snapshot.buffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = iconTint,
+                    )
+                } else {
+                    Icon(
+                        if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (snapshot.playing) "暂停" else "播放",
+                        modifier = Modifier.size(20.dp),
+                        tint = iconTint,
+                    )
+                }
+            }
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier.size(32.dp),
+            ) {
                 Icon(
-                    if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (snapshot.playing) "暂停" else "播放",
+                    Icons.Rounded.FastForward,
+                    contentDescription = "下一首",
+                    modifier = Modifier.size(20.dp),
+                    tint = iconTint,
                 )
             }
-        }
-        IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
         }
     }
 }
