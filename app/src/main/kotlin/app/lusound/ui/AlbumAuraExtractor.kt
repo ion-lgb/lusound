@@ -27,6 +27,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import java.io.File
+import java.util.Collections
+import java.util.LinkedHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -192,14 +194,29 @@ object AlbumAuraExtractor {
     }
 }
 
+private const val AURA_CACHE_CAPACITY = 64
+
+private val auraCache: MutableMap<String, AlbumAuraColors> = Collections.synchronizedMap(
+    object : LinkedHashMap<String, AlbumAuraColors>(AURA_CACHE_CAPACITY, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AlbumAuraColors>?): Boolean =
+            size > AURA_CACHE_CAPACITY
+    },
+)
+
 @Composable
 fun rememberAlbumAura(artworkUri: String?): AlbumAuraColors {
     val context = LocalContext.current
-    var target by remember { mutableStateOf(AlbumAuraColors()) }
+    var target by remember(artworkUri) {
+        mutableStateOf(artworkUri?.let { auraCache[it] } ?: AlbumAuraColors())
+    }
 
     LaunchedEffect(artworkUri) {
         if (artworkUri.isNullOrBlank()) {
             target = AlbumAuraColors()
+            return@LaunchedEffect
+        }
+        auraCache[artworkUri]?.let { cached ->
+            target = cached
             return@LaunchedEffect
         }
         val extracted = withContext(Dispatchers.IO) {
@@ -233,6 +250,7 @@ fun rememberAlbumAura(artworkUri: String?): AlbumAuraColors {
                 AlbumAuraColors(Color(p), Color(s), Color(d))
             }
         }
+        auraCache[artworkUri] = extracted
         target = extracted
     }
 
