@@ -17,7 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +44,11 @@ fun ConvxNavigation(
     scroll: FloatingTabBarScrollConnection,
     accessory: (@Composable (Boolean) -> Unit)? = null,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val accent = colors.primary
+    val inactiveTint = if (isDark) Color.White.copy(alpha = 0.78f) else colors.onSurfaceVariant
+
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val adaptiveTabWidth = ((maxWidth - 12.dp) / 5f).coerceIn(56.dp, 76.dp)
 
@@ -75,47 +82,35 @@ fun ConvxNavigation(
                     }
                 }
             },
-            accentColor = MaterialTheme.colorScheme.primary,
+            accentColor = accent,
         ) {
-            tab(
-                RootDestination.HOME.key,
-                { NavTabLabel(RootDestination.HOME.label) },
-                { Icon(Icons.Rounded.Home, RootDestination.HOME.label) },
-                { onSelect(RootDestination.HOME) },
-            )
-            tab(
-                RootDestination.EXPLORE.key,
-                { NavTabLabel(RootDestination.EXPLORE.label) },
-                { Icon(Icons.Rounded.GridView, RootDestination.EXPLORE.label) },
-                { onSelect(RootDestination.EXPLORE) },
-            )
-            tab(
-                RootDestination.LIBRARY.key,
-                { NavTabLabel(RootDestination.LIBRARY.label) },
-                { Icon(Icons.Rounded.LibraryMusic, RootDestination.LIBRARY.label) },
-                { onSelect(RootDestination.LIBRARY) },
-            )
-            tab(
-                RootDestination.SETTINGS.key,
-                { NavTabLabel(RootDestination.SETTINGS.label) },
-                { Icon(Icons.Rounded.Settings, RootDestination.SETTINGS.label) },
-                { onSelect(RootDestination.SETTINGS) },
-            )
-            tab(
-                RootDestination.SEARCH.key,
-                { NavTabLabel(RootDestination.SEARCH.label) },
-                { Icon(Icons.Rounded.Search, RootDestination.SEARCH.label) },
-                { onSelect(RootDestination.SEARCH) },
-            )
+            listOf(
+                RootDestination.HOME to Icons.Rounded.Home,
+                RootDestination.EXPLORE to Icons.Rounded.GridView,
+                RootDestination.LIBRARY to Icons.Rounded.LibraryMusic,
+                RootDestination.SETTINGS to Icons.Rounded.Settings,
+                RootDestination.SEARCH to Icons.Rounded.Search,
+            ).forEach { (dest, icon) ->
+                val active = selected == dest
+                val tint = if (active) accent else inactiveTint
+                tab(
+                    dest.key,
+                    { NavTabLabel(dest.label, selected = active, color = tint) },
+                    { Icon(icon, dest.label, tint = tint) },
+                    { onSelect(dest) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun NavTabLabel(text: String) {
+private fun NavTabLabel(text: String, selected: Boolean, color: Color) {
     Text(
         text = text,
         fontSize = 10.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = color,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,

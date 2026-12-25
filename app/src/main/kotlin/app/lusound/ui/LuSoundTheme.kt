@@ -90,7 +90,7 @@ fun MusicAtmosphere(artwork: String?) {
     val isDark = colors.background.luminance() < 0.5f
     Box(Modifier.fillMaxSize().background(colors.background)) {
         Artwork(artwork, Modifier.fillMaxSize().blur(96.dp))
-        Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (isDark) 0.76f else 0.9f)))
+        Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (isDark) 0.94f else 0.92f)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, colors.background.copy(alpha = 0.5f), Color.Transparent))))
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -37,8 +39,14 @@ import kotlinx.coroutines.launch
 
 /** Theme-adaptive solid grouped surface from Convx's default settings. */
 @Composable
-fun Modifier.softPanel(): Modifier = clip(RoundedCornerShape(22.dp))
-    .background(MaterialTheme.colorScheme.surfaceContainer)
+fun Modifier.softPanel(): Modifier {
+    val shape = RoundedCornerShape(22.dp)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    return clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainer)
+        .border(0.6.dp, borderColor, shape)
+}
 
 @Composable
 fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
@@ -361,6 +362,7 @@ fun LuSoundApp(
                                 RootDestination.SEARCH.key -> SearchScreen(
                                     navScroll = navScroll,
                                     library = library,
+                                    historyTracks = history.mapNotNull { it.track },
                                     currentTrackId = miniState.mediaId,
                                     resolvedCoverUrls = resolvedCoverUrls,
                                     onNeedCover = library::ensureTrackCover,
@@ -710,8 +712,8 @@ private fun CompactMiniPlayer(
 ) {
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
-    val capsuleBg = Color.White.copy(alpha = if (isDark) 0.17f else 0.34f)
-    val capsuleBorder = Color.White.copy(alpha = 0.22f)
+    val capsuleBg = Color.White.copy(alpha = if (isDark) 0.20f else 0.36f)
+    val capsuleBorder = Color.White.copy(alpha = if (isDark) 0.24f else 0.32f)
     val iconTint = if (isDark) Color.White else colors.onSurface
 
     Row(
@@ -752,16 +754,16 @@ private fun CompactMiniPlayer(
         }
         Row(
             modifier = Modifier
-                .height(38.dp)
-                .clip(RoundedCornerShape(19.dp))
+                .height(40.dp)
+                .clip(RoundedCornerShape(20.dp))
                 .background(capsuleBg)
-                .border(0.6.dp, capsuleBorder, RoundedCornerShape(19.dp))
+                .border(0.6.dp, capsuleBorder, RoundedCornerShape(20.dp))
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
                 onClick = onTogglePlay,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(34.dp),
             ) {
                 if (snapshot.buffering) {
                     CircularProgressIndicator(
@@ -773,19 +775,19 @@ private fun CompactMiniPlayer(
                     Icon(
                         if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (snapshot.playing) "暂停" else "播放",
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                         tint = iconTint,
                     )
                 }
             }
             IconButton(
                 onClick = onNext,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(34.dp),
             ) {
                 Icon(
                     Icons.Rounded.FastForward,
                     contentDescription = "下一首",
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                     tint = iconTint,
                 )
             }
@@ -856,7 +858,7 @@ private fun LibraryScreen(
                     )
                     if (activeCategory == null) {
                         Text(
-                            "${tracks.size} 首歌曲",
+                            "${tracks.size} 首本地 · ${playlists.size} 个歌单 · ${favoriteTracks.size} 首喜欢",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -930,6 +932,12 @@ private fun LibraryScreen(
                                 "${counts[category] ?: 0}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                             )
                         }
                         if (index < LibraryCategory.entries.lastIndex) ConvxSettingsDivider()
@@ -1420,13 +1428,41 @@ private fun SettingsScreen(
                             AudioQuality.HI_RES,
                             AudioQuality.MASTER,
                         )
+                        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                         tiers.forEach { quality ->
-                            FilterChip(
-                                selected = qualityPreference.preferredQuality == quality,
-                                onClick = { onSelectQuality(quality) },
-                                label = { Text(quality.shortBadge) },
-                                modifier = Modifier.testTag("settings_quality_${quality.rawValue}"),
-                            )
+                            val selected = qualityPreference.preferredQuality == quality
+                            val pillShape = RoundedCornerShape(10.dp)
+                            val bg = when {
+                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.20f else 0.14f)
+                                isDark -> Color(0xFF141417)
+                                else -> Color.Black.copy(alpha = 0.05f)
+                            }
+                            val borderColor = when {
+                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.55f else 0.40f)
+                                isDark -> Color.White.copy(alpha = 0.09f)
+                                else -> Color.Black.copy(alpha = 0.08f)
+                            }
+                            val textColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(pillShape)
+                                    .background(bg)
+                                    .border(0.7.dp, borderColor, pillShape)
+                                    .clickable { onSelectQuality(quality) }
+                                    .padding(horizontal = 13.dp)
+                                    .testTag("settings_quality_${quality.rawValue}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = quality.shortBadge,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
@@ -1507,22 +1543,53 @@ private fun SettingsScreen(
         item {
             ConvxSettingsHeader("外观与缓存")
             SettingsGroup {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("外观主题", style = MaterialTheme.typography.titleMedium)
-                        Text(themeId.displayName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("外观主题", style = MaterialTheme.typography.titleMedium)
+                    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SonoraThemeId.entries.forEach { option ->
+                            val selected = themeId == option
+                            val pillShape = RoundedCornerShape(10.dp)
+                            val bg = when {
+                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.20f else 0.14f)
+                                isDark -> Color(0xFF141417)
+                                else -> Color.Black.copy(alpha = 0.05f)
+                            }
+                            val borderColor = when {
+                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.55f else 0.40f)
+                                isDark -> Color.White.copy(alpha = 0.09f)
+                                else -> Color.Black.copy(alpha = 0.08f)
+                            }
+                            val textColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(pillShape)
+                                    .background(bg)
+                                    .border(0.7.dp, borderColor, pillShape)
+                                    .clickable { onSelectTheme(option) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = option.displayName,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
-                    TextButton(
-                        onClick = {
-                            val entries = SonoraThemeId.entries
-                            onSelectTheme(entries[(entries.indexOf(themeId) + 1) % entries.size])
-                        },
-                    ) { Text("切换") }
                 }
                 ConvxSettingsDivider()
                 Row(
@@ -1572,20 +1639,36 @@ private fun SettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchScreen(
     navScroll: FloatingTabBarScrollConnection,
     library: LocalLibraryViewModel,
+    historyTracks: List<Track>,
     currentTrackId: String?,
     resolvedCoverUrls: Map<String, String> = emptyMap(),
     onNeedCover: (Track) -> Unit = {},
     onPlay: (List<Track>, Int) -> Unit,
     onToggleFavorite: (Track) -> Unit,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf("all") }
     var searching by remember { mutableStateOf(false) }
     var aggregated by remember { mutableStateOf(AggregatedSearchResult(emptyList(), emptyList())) }
+
+    val quickTags = remember {
+        listOf("华语", "流行", "欧美", "日语", "轻音乐", "ACG", "摇滚", "Lo-fi")
+    }
+    val recentQuickTracks = remember(historyTracks) {
+        historyTracks
+            .distinctBy {
+                val t = it.title.trim().lowercase(java.util.Locale.US)
+                val a = it.artist.trim().lowercase(java.util.Locale.US)
+                if (t.isEmpty() && a.isEmpty()) it.id else "$t|$a"
+            }
+            .take(5)
+    }
 
     LaunchedEffect(query) {
         val clean = query.trim()
@@ -1646,7 +1729,53 @@ private fun SearchScreen(
                 singleLine = true,
             )
         }
-        if (query.isNotBlank()) {
+        if (query.isBlank()) {
+            item {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "热门发现",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            item {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickTags.forEach { tag ->
+                        ConvxFilterPill(
+                            label = tag,
+                            selected = false,
+                            isDark = isDark,
+                            onClick = { query = tag },
+                            modifier = Modifier.height(32.dp),
+                        )
+                    }
+                }
+            }
+            if (recentQuickTracks.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "最近常听",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                items(recentQuickTracks.indices.toList(), key = { "sq:${recentQuickTracks[it].id}:$it" }) { index ->
+                    val track = recentQuickTracks[index]
+                    TrackListRow(
+                        track = track,
+                        current = track.id == currentTrackId,
+                        resolvedCoverUrl = resolvedCoverUrls[track.id],
+                        onNeedCover = onNeedCover,
+                        onPlay = { onPlay(recentQuickTracks, index) },
+                        onToggleFavorite = { onToggleFavorite(track) },
+                    )
+                }
+            }
+        } else {
             item {
                 Row(
                     modifier = Modifier
@@ -1655,44 +1784,47 @@ private fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val totalCount = aggregated.localTracks.size + aggregated.remotePages.sumOf { it.tracks.size }
-                    FilterChip(
+                    ConvxFilterPill(
+                        label = "全部 ($totalCount)",
                         selected = selectedFilter == "all",
+                        isDark = isDark,
                         onClick = { selectedFilter = "all" },
-                        label = { Text("全部 ($totalCount)") },
                     )
-                    FilterChip(
+                    ConvxFilterPill(
+                        label = "本地 (${aggregated.localTracks.size})",
                         selected = selectedFilter == "local",
+                        isDark = isDark,
                         onClick = { selectedFilter = "local" },
-                        label = { Text("本地 (${aggregated.localTracks.size})") },
                     )
                     aggregated.remotePages.forEach { page ->
-                        FilterChip(
+                        ConvxFilterPill(
+                            label = "${page.sourceName} (${page.tracks.size})",
                             selected = selectedFilter == page.sourceName,
+                            isDark = isDark,
                             onClick = { selectedFilter = page.sourceName },
-                            label = { Text("${page.sourceName} (${page.tracks.size})") },
                         )
                     }
                 }
             }
-        }
-        if (searching) {
-            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        }
-        if (query.isNotBlank() && !searching && displayedTracks.isEmpty()) {
-            item { EmptyCategoryPlaceholder(Icons.Rounded.Search, "未找到相关歌曲") }
-        } else {
-            items(displayedTracks.indices.toList(), key = { "sr:${displayedTracks[it].id}:$it" }) { index ->
-                val track = displayedTracks[index]
-                TrackListRow(
-                    track = track,
-                    current = track.id == currentTrackId,
-                    resolvedCoverUrl = resolvedCoverUrls[track.id],
-                    onNeedCover = onNeedCover,
-                    onPlay = { onPlay(displayedTracks, index) },
-                    onToggleFavorite = { onToggleFavorite(track) },
-                )
+            if (searching) {
+                item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            }
+            if (!searching && displayedTracks.isEmpty()) {
+                item { EmptyCategoryPlaceholder(Icons.Rounded.Search, "未找到相关歌曲") }
+            } else {
+                items(displayedTracks.indices.toList(), key = { "sr:${displayedTracks[it].id}:$it" }) { index ->
+                    val track = displayedTracks[index]
+                    TrackListRow(
+                        track = track,
+                        current = track.id == currentTrackId,
+                        resolvedCoverUrl = resolvedCoverUrls[track.id],
+                        onNeedCover = onNeedCover,
+                        onPlay = { onPlay(displayedTracks, index) },
+                        onToggleFavorite = { onToggleFavorite(track) },
+                    )
+                }
             }
         }
-        item { Spacer(Modifier.height(140.dp)) }
+        item { Spacer(Modifier.height(156.dp)) }
     }
 }

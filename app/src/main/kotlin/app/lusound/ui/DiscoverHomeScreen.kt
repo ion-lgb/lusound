@@ -57,7 +57,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -579,121 +578,174 @@ fun ExplorePlaylistsScreen(
             onToggleFavorite = onToggleFavorite,
         )
     } else {
+        val colors = MaterialTheme.colorScheme
+        val isDark = colors.background.luminance() < 0.5f
         val tags = remember(selectedPlatform) { LxPlaylistTags.forPlatform(selectedPlatform) }
-        LazyColumn(
+        val buttonBg = if (isDark) Color(0xFF1E1E22) else Color(0xFFE5E5EA)
+        val buttonRim = if (isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(navScroll)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp)
                 .testTag("explore_playlists_screen"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "发现",
-                        style = MaterialTheme.typography.headlineLarge,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    FilledTonalIconButton(
-                        onClick = onOpenPlugins,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            if (activePluginName != null) Icons.Rounded.GraphicEq else Icons.Rounded.Extension,
-                            contentDescription = "音源中心",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = { showImportDialog = true },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(Icons.Rounded.AddLink, contentDescription = "导入歌单", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(navScroll),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Spacer(Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        LxPlatformInfo.searchablePlatformKeys.forEach { key ->
-                            FilterChip(
-                                selected = selectedPlatform == key,
-                                onClick = { onSelectPlatform(key) },
-                                label = { Text(LxPlatformInfo.displayName(key)) },
-                                modifier = Modifier.testTag("discover_platform_$key"),
+                        Text(
+                            "发现",
+                            style = MaterialTheme.typography.headlineLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(buttonBg)
+                                .border(0.8.dp, buttonRim, CircleShape)
+                                .clickable(onClick = onOpenPlugins),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (activePluginName != null) Icons.Rounded.GraphicEq else Icons.Rounded.Extension,
+                                contentDescription = "音源中心",
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isDark) Color.White else colors.onSurface,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(buttonBg)
+                                .border(0.8.dp, buttonRim, CircleShape)
+                                .clickable { showImportDialog = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.AddLink,
+                                contentDescription = "导入歌单",
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isDark) Color.White else colors.onSurface,
                             )
                         }
                     }
-                    if (tags.isNotEmpty()) {
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            tags.forEach { tag ->
-                                FilterChip(
-                                    selected = selectedTagValue == tag.value,
-                                    onClick = { onSelectTag(tag.value) },
-                                    label = { Text(tag.name) },
+                            LxPlatformInfo.searchablePlatformKeys.forEach { key ->
+                                ConvxFilterPill(
+                                    label = LxPlatformInfo.displayName(key),
+                                    selected = selectedPlatform == key,
+                                    isDark = isDark,
+                                    onClick = { onSelectPlatform(key) },
+                                    modifier = Modifier.testTag("discover_platform_$key"),
                                 )
+                            }
+                        }
+                        if (tags.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                tags.forEach { tag ->
+                                    ConvxFilterPill(
+                                        label = tag.name,
+                                        selected = selectedTagValue == tag.value,
+                                        isDark = isDark,
+                                        onClick = { onSelectTag(tag.value) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                if (loading && playlists.isEmpty()) {
+                    item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                } else if (playlists.isEmpty()) {
+                    item { HeroEmptyCard(onRefresh = onRefresh) }
+                } else {
+                    items(playlists.chunked(2), key = { row -> "exp:" + row.joinToString("|") { it.id } }) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            BorderlessPlaylistGridCard(
+                                playlist = pair[0],
+                                modifier = Modifier.weight(1f),
+                                onClick = { onOpenPlaylist(pair[0]) },
+                            )
+                            if (pair.size > 1) {
+                                BorderlessPlaylistGridCard(
+                                    playlist = pair[1],
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onOpenPlaylist(pair[1]) },
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (loading) {
+                        item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    } else if (hasMore) {
+                        item {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = onLoadMore) {
+                                    Text(
+                                        "加载更多歌单",
+                                        fontSize = 13.sp,
+                                        color = if (isDark) Color(0xFFD0D0D6) else colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(156.dp)) }
             }
 
-            if (loading && playlists.isEmpty()) {
-                item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            } else if (playlists.isEmpty()) {
-                item { HeroEmptyCard(onRefresh = onRefresh) }
-            } else {
-                items(playlists.chunked(2), key = { row -> "exp:" + row.joinToString("|") { it.id } }) { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        BorderlessPlaylistGridCard(
-                            playlist = pair[0],
-                            modifier = Modifier.weight(1f),
-                            onClick = { onOpenPlaylist(pair[0]) },
-                        )
-                        if (pair.size > 1) {
-                            BorderlessPlaylistGridCard(
-                                playlist = pair[1],
-                                modifier = Modifier.weight(1f),
-                                onClick = { onOpenPlaylist(pair[1]) },
-                            )
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-                if (loading) {
-                    item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                } else if (hasMore) {
-                    item {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(onClick = onLoadMore) { Text("加载更多歌单") }
-                        }
-                    }
-                }
-            }
-            item { Spacer(Modifier.height(156.dp)) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                (if (isDark) Color(0xFF000000) else colors.background).copy(alpha = 0.88f),
+                                (if (isDark) Color(0xFF000000) else colors.background).copy(alpha = 0.45f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
         }
     }
 
@@ -912,13 +964,67 @@ private fun EditorialHomeTopBar(
 }
 
 @Composable
+internal fun ConvxFilterPill(
+    label: String,
+    selected: Boolean,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val pillShape = RoundedCornerShape(10.dp)
+    val bg = when {
+        isDark && selected -> Color(0xFF28282C)
+        isDark -> Color(0xFF141417)
+        selected -> colors.onSurface
+        else -> Color.Black.copy(alpha = 0.05f)
+    }
+    val borderColor = when {
+        isDark && selected -> Color.White.copy(alpha = 0.20f)
+        isDark -> Color.White.copy(alpha = 0.09f)
+        selected -> Color.Transparent
+        else -> Color.Black.copy(alpha = 0.08f)
+    }
+    val borderWidth = when {
+        isDark && selected -> 0.7.dp
+        isDark -> 0.6.dp
+        else -> 0.7.dp
+    }
+    val textColor = when {
+        isDark && selected -> Color.White
+        isDark -> Color(0xFFCECED4)
+        selected -> colors.surface
+        else -> colors.onSurfaceVariant
+    }
+
+    Box(
+        modifier = modifier
+            .height(30.dp)
+            .clip(pillShape)
+            .background(bg)
+            .border(borderWidth, borderColor, pillShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 private fun HomeFilterPillRow(
     selectedTagValue: String,
     tags: List<PlaylistTagOption>,
     isDark: Boolean,
     onSelectTag: (String) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -928,53 +1034,13 @@ private fun HomeFilterPillRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tags.forEachIndexed { index, tag ->
-            val selected = selectedTagValue == tag.value
-            val label = if (index == 0) "全部" else tag.name
-            val pillShape = RoundedCornerShape(10.dp)
-            val bg = when {
-                isDark && selected -> Color(0xFF28282C)
-                isDark -> Color(0xFF141417)
-                selected -> colors.onSurface
-                else -> Color.Black.copy(alpha = 0.05f)
-            }
-            val borderColor = when {
-                isDark && selected -> Color.White.copy(alpha = 0.20f)
-                isDark -> Color.White.copy(alpha = 0.09f)
-                selected -> Color.Transparent
-                else -> Color.Black.copy(alpha = 0.08f)
-            }
-            val borderWidth = when {
-                isDark && selected -> 0.7.dp
-                isDark -> 0.6.dp
-                else -> 0.7.dp
-            }
-            val textColor = when {
-                isDark && selected -> Color.White
-                isDark -> Color(0xFFCECED4)
-                selected -> colors.surface
-                else -> colors.onSurfaceVariant
-            }
-
-            Box(
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(pillShape)
-                    .background(bg)
-                    .border(borderWidth, borderColor, pillShape)
-                    .clickable { onSelectTag(tag.value) }
-                    .padding(horizontal = 13.dp)
-                    .testTag("discover_tag_${tag.id}"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                    color = textColor,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            ConvxFilterPill(
+                label = if (index == 0) "全部" else tag.name,
+                selected = selectedTagValue == tag.value,
+                isDark = isDark,
+                onClick = { onSelectTag(tag.value) },
+                modifier = Modifier.testTag("discover_tag_${tag.id}"),
+            )
         }
     }
 }
@@ -1408,7 +1474,7 @@ private fun SquareShelfCard(
     Column(
         modifier = Modifier
             .width(110.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
     ) {
         Artwork(
@@ -1448,7 +1514,7 @@ private fun BorderlessPlaylistGridCard(
 ) {
     Column(
         modifier = modifier
-            .clip(ContinuousRoundedRectangle(14.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
             .testTag("discover_playlist_${playlist.remoteId}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
