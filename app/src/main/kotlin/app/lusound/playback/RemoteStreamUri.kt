@@ -120,6 +120,21 @@ class EphemeralStreamMemoryCache(
         return if (entry.expiresAtMs >= clockMs()) entry.stream else null
     }
 
+    /** Non-destructive lookup so seeks, range opens, and replays reuse the live URL in RAM. */
+    fun peek(trackId: String, requestedQuality: AudioQuality): ResolvedAudioStream? {
+        val entryKey = key(trackId, requestedQuality)
+        val entry = entries[entryKey] ?: return null
+        if (entry.expiresAtMs < clockMs()) {
+            entries.remove(entryKey, entry)
+            return null
+        }
+        return entry.stream
+    }
+
+    fun invalidate(trackId: String, requestedQuality: AudioQuality) {
+        entries.remove(key(trackId, requestedQuality))
+    }
+
     fun clear() {
         entries.clear()
     }

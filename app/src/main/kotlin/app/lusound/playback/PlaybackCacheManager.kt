@@ -56,6 +56,12 @@ class PlaybackCacheManager(
             )
         }
 
+    suspend fun warmUp() = withContext(Dispatchers.IO) {
+        if (config.enabled) {
+            runCatching { getOrCreateCache() }
+        }
+    }
+
     suspend fun currentUsageBytes(): Long = withContext(Dispatchers.IO) {
         synchronized(cacheLock) {
             simpleCache?.cacheSpace ?: directorySizeBytes(cacheDir)

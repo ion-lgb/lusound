@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -146,6 +147,9 @@ fun FullPlayerScreen(
     var album by remember(controller) { mutableStateOf(controller.mediaMetadata.albumTitle?.toString().orEmpty()) }
     var artworkUri by remember(controller) { mutableStateOf(controller.mediaMetadata.artworkUri?.toString()) }
     var isPlaying by remember(controller) { mutableStateOf(controller.isPlaying) }
+    var isBuffering by remember(controller) {
+        mutableStateOf(controller.playbackState == Player.STATE_BUFFERING && controller.playWhenReady)
+    }
     var hasPlaybackError by remember(controller) { mutableStateOf(controller.playerError != null) }
     var shuffleEnabled by remember(controller) { mutableStateOf(controller.shuffleModeEnabled) }
     var repeatMode by remember(controller) { mutableIntStateOf(controller.repeatMode) }
@@ -161,6 +165,7 @@ fun FullPlayerScreen(
             album = meta.albumTitle?.toString().orEmpty().ifEmpty { currentTrack?.album.orEmpty() }
             artworkUri = meta.artworkUri?.toString() ?: currentTrack?.artworkPath ?: currentTrack?.artworkUrl
             isPlaying = controller.isPlaying
+            isBuffering = controller.playbackState == Player.STATE_BUFFERING && controller.playWhenReady
             hasPlaybackError = controller.playerError != null
             shuffleEnabled = controller.shuffleModeEnabled
             repeatMode = controller.repeatMode
@@ -208,6 +213,9 @@ fun FullPlayerScreen(
         }
         lyricLoading = true
         lyricDoc = try {
+            if (target.isRemote && isBuffering) {
+                delay(250L)
+            }
             onLoadLyrics(target)
         } finally {
             lyricLoading = false
@@ -482,12 +490,20 @@ fun FullPlayerScreen(
                                 .testTag("player_play_pause"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlaying) "暂停" else "播放",
-                                tint = aura.deep,
-                                modifier = Modifier.size(34.dp),
-                            )
+                            if (isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 2.8.dp,
+                                    color = aura.deep,
+                                )
+                            } else {
+                                Icon(
+                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "暂停" else "播放",
+                                    tint = aura.deep,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { controller.seekToNextMediaItem() },

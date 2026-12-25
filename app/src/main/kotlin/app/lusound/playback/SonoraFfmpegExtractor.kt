@@ -182,7 +182,9 @@ class SonoraExtractorsFactory(context: Context) : ExtractorsFactory {
         responseHeaders: MutableMap<String, MutableList<String>>,
     ): Array<Extractor> {
         val defaults = defaultFactory.createExtractors(uri, responseHeaders)
-        return if (SonoraAudioBridge.isAvailable) {
+        val scheme = uri.scheme?.lowercase()
+        val isRemote = scheme == "http" || scheme == "https" || scheme == RemoteStreamUri.SCHEME
+        return if (!isRemote && SonoraAudioBridge.isAvailable) {
             arrayOf(SonoraFfmpegExtractor(appContext, uri), *defaults)
         } else {
             defaults

@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.lusound.core.model.AudioQuality
@@ -16,17 +17,50 @@ import app.lusound.core.model.QualityPreference
 import app.lusound.core.model.ResolvedAudioStream
 import app.lusound.core.model.Track
 import app.lusound.core.model.TrackSourceKind
+import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
 /**
- * Coordinates opening a resolved remote audio stream with a single transient socket retry and
+ * Returns true only for transient socket EOF/reset errors worth an immediate single retry.
+ * Timeouts and HTTP status errors (e.g. 403/404/410) fail fast straight to refresh/fallback.
+ */
+@UnstableApi
+internal fun isTransientStreamRetryable(error: IOException): Boolean {
+    val visited = mutableSetOf<Throwable>()
+    var current: Throwable? = error
+    while (current != null && visited.add(current)) {
+        if (current is SocketTimeoutException || current is HttpDataSource.InvalidResponseCodeException) {
+            return false
+        }
+        if (current is EOFException || current is SocketException) {
+            return true
+        }
+        val msg = current.message?.lowercase(Locale.US).orEmpty()
+        if (
+            msg.contains("unexpected end of stream") ||
+            msg.contains("connection reset") ||
+            msg.contains("broken pipe")
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
+}
+
+/**
+ * Coordinates opening a resolved remote audio stream with smart retry, cached-URL refresh, and
  * optional quality-tier downgrade when the upstream CDN rejects or drops the stream.
  * [onStreamResolved] is invoked strictly after upstream open succeeds; [onStreamFailed] is
  * invoked if all attempts fail.
  */
+@UnstableApi
 internal inline fun <R> openResolvedStreamWithFallback(
     track: Track,
     allowFallback: Boolean,
@@ -35,12 +69,47 @@ internal inline fun <R> openResolvedStreamWithFallback(
     tryOpenUpstream: (ResolvedAudioStream) -> R,
     onStreamResolved: (String, ResolvedAudioStream) -> Unit,
     onStreamFailed: (String) -> Unit,
+    isCachedInitial: Boolean = false,
+    noinline refreshInitialStream: (() -> ResolvedAudioStream)? = null,
+    shouldRetryError: (IOException) -> Boolean = ::isTransientStreamRetryable,
 ): R {
     val attemptedUrls = mutableSetOf(initialStream.url.trim())
     var lastError: IOException? = null
 
-    // Retry the primary resolved stream once for transient HTTP/EOF drops.
-    for (attempt in 0 until 2) {
+    val initialError: IOException = try {
+        val result = tryOpenUpstream(initialStream)
+        onStreamResolved(track.id, initialStream)
+        return result
+    } catch (error: IOException) {
+        error
+    }
+    lastError = initialError
+
+    if (isCachedInitial && refreshInitialStream != null) {
+        val refreshed = try {
+            refreshInitialStream()
+        } catch (_: PluginException) {
+            null
+        } catch (error: IOException) {
+            lastError = error
+            null
+        }
+        if (refreshed != null && attemptedUrls.add(refreshed.url.trim())) {
+            val refreshAttempts = 2
+            for (attempt in 0 until refreshAttempts) {
+                try {
+                    val result = tryOpenUpstream(refreshed)
+                    onStreamResolved(track.id, refreshed)
+                    return result
+                } catch (error: IOException) {
+                    lastError = error
+                    if (attempt == 0 && !shouldRetryError(error)) {
+                        break
+                    }
+                }
+            }
+        }
+    } else if (shouldRetryError(initialError)) {
         try {
             val result = tryOpenUpstream(initialStream)
             onStreamResolved(track.id, initialStream)
@@ -148,17 +217,17 @@ class PluginResolvingDataSource(
             remoteId = request.remoteId,
         )
 
+        val cached = ephemeralStreams.peek(track.id, request.preferredQuality)
         val resolved = try {
-            ephemeralStreams.consume(track.id, request.preferredQuality)
-                ?: runBlocking {
-                    resolveStream(
-                        track,
-                        QualityPreference(
-                            preferredQuality = request.preferredQuality,
-                            allowAutomaticFallback = request.allowFallback,
-                        ),
-                    )
-                }
+            cached ?: runBlocking {
+                resolveStream(
+                    track,
+                    QualityPreference(
+                        preferredQuality = request.preferredQuality,
+                        allowAutomaticFallback = request.allowFallback,
+                    ),
+                )
+            }
         } catch (error: PluginException) {
             onStreamFailed(track.id)
             throw IOException(error.message ?: "在线音源解析失败", error)
@@ -183,8 +252,27 @@ class PluginResolvingDataSource(
                 }
             },
             tryOpenUpstream = { stream -> openUpstream(stream, dataSpec) },
-            onStreamResolved = onStreamResolved,
-            onStreamFailed = onStreamFailed,
+            onStreamResolved = { id, stream ->
+                ephemeralStreams.put(id, request.preferredQuality, stream)
+                onStreamResolved(id, stream)
+            },
+            onStreamFailed = { id ->
+                ephemeralStreams.invalidate(id, request.preferredQuality)
+                onStreamFailed(id)
+            },
+            isCachedInitial = cached != null,
+            refreshInitialStream = {
+                ephemeralStreams.invalidate(track.id, request.preferredQuality)
+                runBlocking {
+                    resolveStream(
+                        track,
+                        QualityPreference(
+                            preferredQuality = request.preferredQuality,
+                            allowAutomaticFallback = request.allowFallback,
+                        ),
+                    )
+                }
+            },
         )
     }
 

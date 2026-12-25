@@ -313,6 +313,12 @@ class LocalLibraryViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             store.recordPlayHistory(track)
         }
+        if (track.isRemote) {
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(2_000L)
+                refreshCacheUsage()
+            }
+        }
     }
 
     fun createPlaylist(name: String) {

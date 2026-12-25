@@ -249,7 +249,7 @@ data class HttpBridgeResponse(
  * Sandboxed OkHttp executor for JS plugin `request(...)` calls:
  * - Allows only `http` / `https` URLs (including redirect targets)
  * - Caps concurrent in-flight calls and response payload size (32 MB)
- * - Clamps request timeout to 1s..30s
+ * - Clamps request timeout to 1s..15s
  */
 class JsNetworkClient(
     baseClient: OkHttpClient = OkHttpClient(),
@@ -260,6 +260,9 @@ class JsNetworkClient(
     private val inFlight = ConcurrentHashMap<String, Call>()
 
     private val client: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .addNetworkInterceptor { chain ->
@@ -278,7 +281,7 @@ class JsNetworkClient(
             throw IOException("Unsupported or invalid URL (only http/https allowed): ${spec.url}")
         }
 
-        val timeoutSec = ((spec.timeoutMs ?: 15_000L) / 1000L).coerceIn(1L, 30L)
+        val timeoutSec = ((spec.timeoutMs ?: 8_000L) / 1000L).coerceIn(1L, 15L)
         val reqBuilder = Request.Builder().url(parsed)
         spec.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
@@ -310,11 +313,11 @@ class JsNetworkClient(
         }
 
         reqBuilder.method(method, requestBody)
-        val callClient = if (timeoutSec == 15L) {
+        val callClient = if (timeoutSec == 8L) {
             client
         } else {
             client.newBuilder()
-                .callTimeout(timeoutSec * 2, TimeUnit.SECONDS)
+                .callTimeout((timeoutSec + 2L).coerceAtMost(16L), TimeUnit.SECONDS)
                 .readTimeout(timeoutSec, TimeUnit.SECONDS)
                 .build()
         }

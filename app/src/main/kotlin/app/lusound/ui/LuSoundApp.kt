@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -135,6 +136,7 @@ private data class MiniPlayerSnapshot(
     val artist: String = "",
     val artwork: String? = null,
     val playing: Boolean = false,
+    val buffering: Boolean = false,
 )
 
 @Composable
@@ -237,6 +239,7 @@ fun LuSoundApp(
                             artist = meta.artist?.toString().orEmpty(),
                             artwork = meta.artworkUri?.toString(),
                             playing = controller.isPlaying,
+                            buffering = controller.playbackState == Player.STATE_BUFFERING && controller.playWhenReady,
                         )
                     }
                     sync()
@@ -287,9 +290,6 @@ fun LuSoundApp(
                 player.prepare()
                 player.play()
                 library.recordPlay(target)
-                if (target.isRemote) {
-                    library.refreshCacheUsage()
-                }
             }
 
             BackHandler(
@@ -668,10 +668,17 @@ private fun CompactMiniPlayer(
             }
         }
         IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
-            Icon(
-                if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (snapshot.playing) "暂停" else "播放",
-            )
+            if (snapshot.buffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    if (snapshot.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (snapshot.playing) "暂停" else "播放",
+                )
+            }
         }
         IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
             Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")

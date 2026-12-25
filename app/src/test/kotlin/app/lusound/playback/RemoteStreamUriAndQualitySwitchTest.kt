@@ -1,5 +1,6 @@
 package app.lusound.playback
 
+import androidx.media3.common.util.UnstableApi
 import app.lusound.core.model.AudioQuality
 import app.lusound.core.model.PluginException
 import app.lusound.core.model.QualityPreference
@@ -7,7 +8,10 @@ import app.lusound.core.model.RepeatMode
 import app.lusound.core.model.ResolvedAudioStream
 import app.lusound.core.model.Track
 import app.lusound.core.model.TrackSourceKind
+import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
+@androidx.annotation.OptIn(UnstableApi::class)
 class RemoteStreamUriAndQualitySwitchTest {
     @Test
     fun roundTripsRemoteStreamUriAndDerivesStableLogicalCacheKeys() {
@@ -207,6 +212,128 @@ class RemoteStreamUriAndQualitySwitchTest {
 
         assertEquals(1024L, result)
         assertEquals(listOf("remote:tx:456" to high320), resolvedRecords)
+        assertTrue(failedIds.isEmpty())
+    }
+
+    @Test
+    fun ephemeralStreamMemoryCachePeekInvalidateAndExpiry() {
+        var nowMs = 1_000L
+        val cache = EphemeralStreamMemoryCache(ttlMs = 10_000L, clockMs = { nowMs })
+        val stream = ResolvedAudioStream(
+            url = "https://cdn.example.com/audio/1.flac",
+            quality = AudioQuality.LOSSLESS_FLAC,
+            sourcePluginId = "plugin-1",
+        )
+        cache.put("t1", AudioQuality.LOSSLESS_FLAC, stream)
+
+        // Peek is non-destructive
+        assertEquals(stream, cache.peek("t1", AudioQuality.LOSSLESS_FLAC))
+        assertEquals(stream, cache.peek("t1", AudioQuality.LOSSLESS_FLAC))
+
+        // Invalidate removes immediately
+        cache.invalidate("t1", AudioQuality.LOSSLESS_FLAC)
+        assertNull(cache.peek("t1", AudioQuality.LOSSLESS_FLAC))
+
+        // Expired entries are evicted on peek
+        cache.put("t2", AudioQuality.HIGH_320, stream.copy(quality = AudioQuality.HIGH_320))
+        nowMs += 10_001L
+        assertNull(cache.peek("t2", AudioQuality.HIGH_320))
+    }
+
+    @Test
+    fun streamOpenFailsFastWithoutRetryOnTimeout() {
+        assertFalse(isTransientStreamRetryable(SocketTimeoutException("read timed out")))
+        assertTrue(isTransientStreamRetryable(EOFException("unexpected EOF")))
+        assertTrue(isTransientStreamRetryable(SocketException("Connection reset")))
+        assertTrue(isTransientStreamRetryable(IOException("unexpected end of stream")))
+        assertFalse(isTransientStreamRetryable(IOException("permanent failure")))
+
+        val track = Track(
+            id = "remote:wy:789",
+            title = "Timeout Track",
+            sourceKind = TrackSourceKind.REMOTE_PLUGIN,
+            sourceKey = "wy",
+            remoteId = "789",
+            availableQualities = listOf(AudioQuality.LOSSLESS_FLAC, AudioQuality.HIGH_320),
+        )
+        val lossless = ResolvedAudioStream(
+            url = "https://cdn.example.com/timeout.flac",
+            quality = AudioQuality.LOSSLESS_FLAC,
+            sourcePluginId = "plugin-1",
+        )
+        var openCalls = 0
+        val failedIds = mutableListOf<String>()
+
+        try {
+            openResolvedStreamWithFallback(
+                track = track,
+                allowFallback = false,
+                initialStream = lossless,
+                resolveQuality = { error("Fallback disabled") },
+                tryOpenUpstream = {
+                    openCalls += 1
+                    throw SocketTimeoutException("read timed out")
+                },
+                onStreamResolved = { _, _ -> fail("Should not report resolved on timeout") },
+                onStreamFailed = { failedIds += it },
+            )
+            fail("Expected SocketTimeoutException")
+        } catch (_: SocketTimeoutException) {
+            assertEquals(1, openCalls)
+            assertEquals(listOf("remote:wy:789"), failedIds)
+        }
+    }
+
+    @Test
+    fun cachedStreamFailureRefreshesOnceBeforeFallback() {
+        val track = Track(
+            id = "remote:tx:999",
+            title = "Cached Track",
+            sourceKind = TrackSourceKind.REMOTE_PLUGIN,
+            sourceKey = "tx",
+            remoteId = "999",
+            availableQualities = listOf(AudioQuality.LOSSLESS_FLAC, AudioQuality.HIGH_320),
+        )
+        val staleStream = ResolvedAudioStream(
+            url = "https://cdn.example.com/stale.flac",
+            quality = AudioQuality.LOSSLESS_FLAC,
+            sourcePluginId = "plugin-1",
+        )
+        val freshStream = ResolvedAudioStream(
+            url = "https://cdn.example.com/fresh.flac",
+            quality = AudioQuality.LOSSLESS_FLAC,
+            sourcePluginId = "plugin-1",
+        )
+        var refreshCalls = 0
+        val openedUrls = mutableListOf<String>()
+        val resolvedRecords = mutableListOf<Pair<String, ResolvedAudioStream>>()
+        val failedIds = mutableListOf<String>()
+
+        val result = openResolvedStreamWithFallback(
+            track = track,
+            allowFallback = true,
+            initialStream = staleStream,
+            resolveQuality = { error("Should not downgrade when refreshed URL works") },
+            tryOpenUpstream = { stream ->
+                openedUrls += stream.url
+                if (stream.url == staleStream.url) {
+                    throw SocketTimeoutException("stale url expired")
+                }
+                2048L
+            },
+            onStreamResolved = { id, stream -> resolvedRecords += id to stream },
+            onStreamFailed = { failedIds += it },
+            isCachedInitial = true,
+            refreshInitialStream = {
+                refreshCalls += 1
+                freshStream
+            },
+        )
+
+        assertEquals(2048L, result)
+        assertEquals(1, refreshCalls)
+        assertEquals(listOf(staleStream.url, freshStream.url), openedUrls)
+        assertEquals(listOf("remote:tx:999" to freshStream), resolvedRecords)
         assertTrue(failedIds.isEmpty())
     }
 }

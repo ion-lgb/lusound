@@ -225,19 +225,27 @@ class LxCustomSourceRuntime(
         }
 
         val avail = availableQualities(forTrack)
-        val attempts = AudioQuality.fallbackSequence(preferredQuality, avail, allowFallback)
+        val attempts = AudioQuality.fallbackSequence(preferredQuality, avail, allowFallback).take(4)
         if (attempts.isEmpty()) {
             throw PluginException.UnsupportedQuality(preferredQuality, avail)
         }
 
+        val deadlineNs = System.nanoTime() + 14_000L * 1_000_000L
         var lastError: Throwable = PluginException.UnsupportedQuality(preferredQuality, avail)
-        for (quality in attempts) {
+        for ((index, quality) in attempts.withIndex()) {
+            val remainingMs = (deadlineNs - System.nanoTime()) / 1_000_000L
+            if (index > 0 && remainingMs < 1_000L) {
+                appendLog(PluginDiagnosticLog.Level.WARNING, "解析总耗时达到上限，停止继续降级 [${forTrack.title}]")
+                break
+            }
+            val perCallTimeoutMs = if (index == 0) 8_000L else remainingMs.coerceIn(1_500L, 6_000L)
             try {
                 val resultJson = invokeRequest(
                     source = forTrack.sourceKey,
                     action = "musicUrl",
                     track = forTrack,
                     quality = quality,
+                    timeoutMs = perCallTimeoutMs,
                 )
                 val resolved = parseStreamResult(resultJson, quality)
                 if (resolved != null) {
@@ -292,7 +300,7 @@ class LxCustomSourceRuntime(
         action: String,
         track: Track,
         quality: AudioQuality,
-        timeoutMs: Long = 15_000L,
+        timeoutMs: Long = if (action == "musicUrl") 8_000L else 12_000L,
     ): String {
         val reqId = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<String>()

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -153,16 +154,49 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
             }
             .build()
     }
+    /**
+     * Fast-fail HTTP client for QuickJS plugin resolution (`musicUrl` / `lyric`).
+     * No extra GET retry interceptor here so retries never multiply across layers.
+     */
+    val pluginHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(ipv4PreferredDns)
+            .fastFallback(false)
+            .retryOnConnectionFailure(true)
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .writeTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Dedicated HTTP client for Media3 audio streaming (`OkHttpDataSource`).
+     * Keeps warm keep-alive sockets and relies strictly on DataSource/ExoPlayer retry policies.
+     */
+    val streamHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(ipv4PreferredDns)
+            .fastFallback(false)
+            .retryOnConnectionFailure(true)
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
     val pluginManager: PluginManager by lazy {
         PluginManager(
             store = store,
             pluginsDirectory = File(filesDir, "plugins"),
-            httpClient = http,
+            httpClient = pluginHttp,
         )
     }
     val catalogProvider: LxPlatformCatalogProvider by lazy { LxPlatformCatalogProvider(http) }
 
-    val playbackHub: PlaybackHub by lazy { PlaybackHub(this, store, http, pluginManager) }
+    val playbackHub: PlaybackHub by lazy { PlaybackHub(this, store, streamHttp, pluginManager) }
 
     val lyricsCoordinator: LyricsCoordinator by lazy {
         LyricsCoordinator(
@@ -181,6 +215,7 @@ class LuSoundApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         appScope.launch {
             runLegacyUpgradeIfNeeded(this@LuSoundApplication, store)
+            playbackHub.cacheManager.warmUp()
             pluginManager.loadAll()
         }
     }
